@@ -35,6 +35,11 @@ embedding：硬编码硅基流动 `BAAI/bge-m3`；key 经 `MANON_EMBEDDING_API_K
 （sync/query 必需）。deep-query 的 LLM 硬编码 verispring `deepseek-flash`，key 经
 `VERISPRING_API_KEY` 注入。所有网络调用带 4 次指数退避重试。
 
+查询状态：当 `<项目>/.manon/graph/graph.json` 存在且成功执行 `query` / `deep-query` /
+`graph` / `impact` / `health` 时，会在 `<项目>/.manon/last_query.json` 原子写入
+`{"timestamp": <float>, "command": <str>}`（`clear` 时一并清理），供外部会话钩子判定
+近期是否已查图谱。
+
 ## 门禁与质量验证
 
 - **机外强制**：GitHub Actions（`.github/workflows/ci.yml`）+ `master` 分支保护。

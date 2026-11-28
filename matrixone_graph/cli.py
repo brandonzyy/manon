@@ -30,8 +30,27 @@ DEFAULT_EMBEDDING_URL = "http://localhost:8080"
 
 # 本地索引：项目级 .manon/ 目录 + embedding 供应商（环境变量可覆盖，默认硅基流动 bge-m3）
 MANON_DIR = ".manon"
+LAST_QUERY_FILE = "last_query.json"
 EMBED_URL = os.environ.get("MANON_EMBEDDING_URL", "https://api.siliconflow.cn/v1")
 EMBED_MODEL = os.environ.get("MANON_EMBEDDING_MODEL", "BAAI/bge-m3")
+
+
+def record_query(repo: Path, command: str) -> None:
+    """原子记录本仓最近一次图谱查询时间戳，供外部会话钩子判定查询时效。
+
+    仅在真实图谱文件 `<repo>/.manon/graph/graph.json` 存在时写入，避免 `clear`
+    清空图谱后对空图查询写出虚假的近期查询状态。
+    """
+    from matrixone_graph.pipeline import GRAPH_FILE
+
+    if not (_kg_path(repo) / GRAPH_FILE).is_file():
+        return
+    manon_dir = repo / MANON_DIR
+    target = manon_dir / LAST_QUERY_FILE
+    tmp = manon_dir / f".{LAST_QUERY_FILE}.{os.getpid()}.tmp"
+    payload = json.dumps({"timestamp": time.time(), "command": command}, ensure_ascii=False)
+    tmp.write_text(payload, encoding="utf-8")
+    os.replace(tmp, target)
 
 
 def _get_embedding_url(url: str | None) -> str:
@@ -296,6 +315,7 @@ def deep_query(question: str, max_rounds: int, json_output: bool):
                 "coverage_ratio": round(coverage, 3), "llm_analysis": parsed if isinstance(parsed, dict) else {}}, training
 
     payload, training = _with_retry(lambda: _run())
+    record_query(repo, "deep-query")
     try:
         (repo / MANON_DIR / "deep-query-last.json").write_text(
             json.dumps({"question": question, "timestamp": time.time(),
@@ -499,6 +519,7 @@ def query(text: str, top_k: int, depth: int, json_output: bool):
             await embedder.close()
 
     result = _with_retry(lambda: _do())
+    record_query(repo, "query")
 
     if json_output:
         click.echo(json.dumps({
@@ -539,6 +560,7 @@ def clear():
     repo = Path(".").resolve()
     shutil.rmtree(_kg_path(repo), ignore_errors=True)
     (repo / MANON_DIR / "hashes.json").unlink(missing_ok=True)
+    (repo / MANON_DIR / LAST_QUERY_FILE).unlink(missing_ok=True)
     console.print("[green]Knowledge graph index cleared.[/green]")
 
 
@@ -554,6 +576,8 @@ def graph(symbol: str, direction: str, depth: int, json_output: bool):
     repo = Path(".").resolve()
     mg = _mg(repo)
     g = mg._load_graph()
+    # 即使符号未命中也已完成图谱加载与查询，记录本次查询时间戳
+    record_query(repo, "graph")
 
     matched = [eid for eid in g._g.nodes  # type: ignore[attr-defined]
                if eid == symbol or eid.endswith("." + symbol) or symbol in str(g._g.nodes[eid].get("name", ""))]
@@ -605,6 +629,7 @@ def impact(commit: str, max_depth: int, json_output: bool):
     repo = Path(".").resolve()
     mg = _mg(repo)
     result = mg.impact_commit(commit=commit, max_depth=max_depth)
+    record_query(repo, "impact")
     if json_output:
         click.echo(json.dumps(result, ensure_ascii=False, indent=2))
     else:
@@ -623,6 +648,7 @@ def health(json_output: bool):
     repo = Path(".").resolve()
     mg = _mg(repo)
     result = asyncio.run(mg.health())
+    record_query(repo, "health")
     if json_output:
         click.echo(json.dumps(result, ensure_ascii=False, indent=2))
     else:
