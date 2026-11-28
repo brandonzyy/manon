@@ -11,4 +11,3 @@ tree-sitter-go
 tree-sitter-php
 networkx>=3.0
 numpy>=1.24
-questionary>=2.0,<3  # dao-pick.py interactive issue selector

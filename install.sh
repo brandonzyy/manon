@@ -38,15 +38,16 @@ echo "[4/4] skills"
 if [ "$INSTALL_SKILLS" -eq 1 ]; then
     # 共享 skill 位：ZCode 与其他 agent 的用户级 skill 都读 ~/.agents/skills/
     base="$HOME/.agents/skills"
-    mkdir -p "$base/manon" "$base/assurance/references" "$base/assurance/scripts" "$base/assurance/tests"
+    # 安全边界与跨仓契约：仅在确认为 Manon 产出的非软链副本时摘壳，防误删用户同名技能；
+    # 保留 `rm -rf "$base/<name>"` 形态供下游同源校验脚本解析已退役技能名。
+    if [ ! -L "$base/assurance" ] && [ -f "$base/assurance/SKILL.md" ] && grep -q 'assurance_check\.py' "$base/assurance/SKILL.md"; then
+        rm -rf "$base/assurance"
+    fi
+    mkdir -p "$base/manon"
     cp "$REPO_ROOT/skills/manon/SKILL.md" "$base/manon/SKILL.md"
-    cp "$REPO_ROOT/skills/assurance/SKILL.md" "$base/assurance/SKILL.md"
-    cp "$REPO_ROOT/skills/assurance/references/"*.md "$base/assurance/references/"
-    cp "$REPO_ROOT/skills/assurance/scripts/"*.py "$base/assurance/scripts/"
-    cp "$REPO_ROOT/skills/assurance/tests/"*.py "$base/assurance/tests/"
-    echo "  已安装 manon + assurance 到 $base"
+    echo "  已安装 manon 到 $base"
 else
-    echo "  跳过（加 --install-skills 安装 manon/assurance 技能到 ~/.agents/skills）"
+    echo "  跳过（加 --install-skills 安装 manon 技能到 ~/.agents/skills）"
 fi
 
 echo

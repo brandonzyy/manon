@@ -140,8 +140,6 @@ class TestConfigLoad:
         assert isinstance(config.exclude, list)
 
 
-# ── manon_mcp/tools/__init__.py gap ─────────────────────────────────────────
-
 # ── codeindex/parser.py gaps ─────────────────────────────────────────────────
 
 class TestCallFromDict:

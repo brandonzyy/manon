@@ -12,21 +12,26 @@ git clone https://github.com/YOUR_USERNAME/manon.git
 cd manon
 
 # Create virtual environment
-python -m venv .venv
-source .venv/bin/activate  # or .venv\Scripts\activate on Windows
+python3 -m venv .venv
+source .venv/bin/activate
 
-# Install dependencies
+# Install runtime and test dependencies
+pip install -r requirements.txt pytest pytest-asyncio
 
-# Install in development mode
-pip install -e .
+# Install lightweight pre-commit hook
+python3 scripts/install-hooks.py
 ```
 
 ## Project Structure
 
 ```
-core/       - Core utilities
-web/        - Web interface (optional)
-docs/       - Documentation
+codeindex/       - Tree-sitter parsing and language detection
+core/            - Incremental AST sync and script classification
+matrixone_graph/ - Graph build, vector index, query pipeline, CLI (manon-kg)
+skills/          - Bundled skill (manon)
+scripts/         - Skill invariant checks, hook installer, release helpers
+tests/           - Unit and integration tests
+docs/            - Documentation
 ```
 
 ## Making Changes
@@ -49,9 +54,8 @@ git checkout -b fix/bug-description
 ### 3. Testing
 
 ```bash
-# Test MCP tools
-python run_mcp.py
-
+python3 scripts/check_skills.py
+.venv/bin/python -m pytest tests/ -q
 ```
 
 ### 4. Commit Messages
@@ -61,79 +65,24 @@ Use clear, descriptive commit messages:
 ```
 feat: add TypeScript import resolution
 fix: correct language detection for .mjs files
-docs: update deployment guide
+docs: update product guide
 refactor: simplify AST sync logic
 ```
 
 ## Pull Request Process
 
-1. **Update documentation** if you changed APIs or added features
-2. **Test your changes** in a clean environment
-3. **Update CHANGELOG.md** with your changes
-4. **Submit PR** with clear description of what and why
-
-### PR Template
-
-```markdown
-## Description
-Brief description of changes
-
-## Type of Change
-- [ ] Bug fix
-- [ ] New feature
-- [ ] Documentation update
-- [ ] Refactoring
-
-## Testing
-How did you test this?
-
-## Checklist
-- [ ] Code follows project style
-- [ ] Documentation updated
-- [ ] CHANGELOG.md updated
-```
-
-## Areas for Contribution
-
-### High Priority
-
-- **Language support**: Add more tree-sitter parsers
-- **Documentation**: Improve guides and examples
-- **Testing**: Add unit and integration tests
-- **Performance**: Optimize graph operations
-
-### Good First Issues
-
-- Fix typos in documentation
-- Add examples to README
-- Improve error messages
-- Add configuration validation
-
-## Code Review
-
-All submissions require review. We aim to:
-
-- Respond within 48 hours
-- Provide constructive feedback
-- Merge quickly when ready
-
-## Community
-
-- **Issues**: Report bugs or request features
-- **Discussions**: Ask questions or share ideas
-- **Discord**: (Coming soon)
+1. **Update documentation** if you changed CLI options or behavior
+2. **Run tests and skill checks** locally before pushing
+3. **Update CHANGELOG.md** for release-worthy changes
+4. **Submit PR** targeting `master` with a clear description of what and why
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the MIT License.
+By contributing, you agree that your contributions will be licensed under the BSL-1.1 License (see `LICENSE`).
 
 ## Release Checklist
 
 - [ ] `VERSION` 与 `CHANGELOG.md` 新条目同改
-- [ ] **版本表加行时 README/README_CN 的 skill 章节必须同改**——判例见
-      `docs/incidents/2026-08-27-readme-skills-stale-three-versions.md`（对外文档与
-      产品貌合神离了五个月才被发现）
-- [ ] `python3 scripts/check_skills.py && ~/.cache/manon-l1-venv/bin/python
-      scripts/check_l1.py` 本机双绿再推（CI 跑同一对判据，本机先红省一轮往返）。
-      **L1 那条必须用 L1 venv 的解释器**——裸 `python3` 会被当场拒：产品依赖在
-      解析路径上时 mypy 换一套结果，读出来的红与 CI 的红不是同一件事
+- [ ] **版本表加行时 README / README_CN 的 skill 章节必须同改**——判例见
+      `docs/incidents/2026-08-27-readme-skills-stale-three-versions.md`
+- [ ] `python3 scripts/check_skills.py && .venv/bin/python -m pytest tests/ -q` 本机全绿再推（CI 跑同一套检查与 gitleaks 密钥扫描）
