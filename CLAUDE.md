@@ -10,10 +10,10 @@ LLM 多轮问答）。无服务器、无数据库服务、无 SaaS 依赖。公�
 
 ```
 codeindex/       — 源码解析与语言探测（tree-sitter parser 装配）
-core/            — AST 同步、契约对账（contract_audit）、脚本归属分类
+core/            — AST 增量同步、脚本归属分类
 matrixone_graph/ — 图构建、查询、影响分析、嵌入、健康度、CLI（manon-kg）
-skills/          — 随仓发布的 skill：manon / assurance
-scripts/         — 门禁与工具执行器
+skills/          — 随仓发布的 skill：manon
+scripts/         — 技能校验、钩子安装与发版脚本
 tests/           — 单元与集成用例
 ```
 
@@ -35,31 +35,20 @@ embedding：硬编码硅基流动 `BAAI/bge-m3`；key 经 `MANON_EMBEDDING_API_K
 （sync/query 必需）。deep-query 的 LLM 硬编码 verispring `deepseek-flash`，key 经
 `VERISPRING_API_KEY` 注入。所有网络调用带 4 次指数退避重试。
 
-## 门禁
+## 门禁与质量验证
 
-**强制在机外**：GitHub Actions + 分支保护。`master` 与 `dev` 都要求
-`l1-and-tests` 与 `secrets` 两个检查通过，且 `strict: true`。`--no-verify`
-绕得过本机钩子，绕不过这一层。
-
-**本机是快反馈**，约 2 秒：
-
-```bash
-python3 scripts/install-hooks.py          # 装 pre-commit + 仓外 L1 工具链
-python3 scripts/install-hooks.py --check  # 只看装没装
-```
-
-L1 工具链必须用**独立 venv**（默认 `~/.cache/manon-l1-venv`）：CI 刻意在装产品
-依赖之前跑 L1，产品依赖在场时 mypy 会解析 numpy 的 PEP 695 语法在 3.10 语义下
-fatal。`check_l1.py` 按 `sys.executable` 同级 bin 解析工具，与
-`scripts/requirements-l1.txt` 钉的版本逐个核对。`deps`（pip-audit 连 OSV）是网络
-判据，不进提交路径（执行器在 CI）。
+- **机外强制**：GitHub Actions（`.github/workflows/ci.yml`）+ `master` 分支保护。
+  `master` 要求 `tests`（`scripts/check_skills.py` + `pytest tests/`）与 `secrets`
+  （`gitleaks` 零基线密钥扫描）两项通过，且 `strict: true`。
+- **本地提交轻快无阻**：本机 `pre-commit` 仅做零依赖冲突标记与空白错误快检，不跑重型工具链。
+- **推 PR 前独立复核**：冷启动独立规范复核子 Agent（`independent-spec-review` +
+  `spec_review_log.py`）对照全局《代码写作规范》《智能体工程规范》审全量差异。
 
 ```bash
-L1=~/.cache/manon-l1-venv/bin/python              # 工具链是判据的一部分
-$L1 scripts/check_l1.py                          # 五条棘轮全跑
-$L1 scripts/check_l1.py lint typing dead contract
-$L1 scripts/check_l1.py --regenerate             # 修好之后收紧 baseline
-python3 scripts/check_skills.py                  # skills 装块覆盖 + 交叉引用
+python3 scripts/install-hooks.py          # 安装轻量 pre-commit 钩子
+python3 scripts/install-hooks.py --check  # 检查本机钩子是否同源
+python3 scripts/check_skills.py           # skills 装块覆盖 + 交叉引用校验
+.venv/bin/python -m pytest tests/ -q      # 运行全量行为测试
 ```
 
 ## 历史注记
@@ -67,3 +56,4 @@ python3 scripts/check_skills.py                  # skills 装块覆盖 + 交叉�
 - v1.x 时代的 MCP 服务（`manon_mcp/`）与自建 SaaS 后端（`saas/`，R760 部署）已在
   v2.0.0 移除，git 历史（tag v1.7.1 及之前）保留全部实现与部署记录。
 - Web 客户端在 `ed6eb5f` 移除。
+- `/assurance`（含 `/dao`）、`core/contract_audit/` 与 L1 存量基线棘轮已退役移除。

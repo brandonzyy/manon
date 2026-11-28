@@ -30,9 +30,9 @@ Manon 用 tree-sitter 把仓库解析成实体/关系图，**存在项目自己�
 
 ```
 codeindex/       — tree-sitter 解析 + 语言探测
-core/            — 增量 AST 同步（SHA256）、契约对账、脚本归属分类
+core/            — 增量 AST 同步（SHA256）、脚本归属分类
 matrixone_graph/ — 图构建、向量索引、查询管线、CLI（manon-kg）
-skills/          — 开发技能：manon / assurance
+skills/          — 开发技能：manon
 ```
 
 - **增量**：按内容哈希——只有变更文件被重新解析与嵌入，未变更文件走 mtime+size 快路径。

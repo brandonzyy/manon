@@ -31,9 +31,9 @@ about the code:
 
 ```
 codeindex/       — tree-sitter parsing + language detection
-core/            — incremental AST sync (SHA256), contract audit, script classification
+core/            — incremental AST sync (SHA256), script classification
 matrixone_graph/ — graph build, vector index, query pipeline, CLI (manon-kg)
-skills/          — development skills: manon / assurance
+skills/          — development skill: manon
 ```
 
 - **Incremental**: content-hash based — only changed files are re-parsed and
