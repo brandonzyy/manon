@@ -50,19 +50,18 @@ def get_language_extensions(languages: list[str]) -> set[str]:
 
 
 def _compute_rel_path(path: Path, base_path: Path) -> str:
-    """Compute normalized relative path string, falling back gracefully on Windows."""
-    try:
-        return str(path.relative_to(base_path)).replace("\\", "/")
-    except ValueError:
-        try:
-            return str(path.resolve().relative_to(base_path.resolve())).replace("\\", "/")
-        except ValueError:
-            return str(path).replace("\\", "/")
+    """Return ``path`` relative to the scan root in posix form."""
+    return path.relative_to(base_path).as_posix()
 
 
-def _matches_exclude_pattern(rel_path: str, path_str: str, pattern: str) -> bool:
-    """Check if rel_path or path_str matches a single exclude pattern."""
-    if fnmatch.fnmatch(rel_path, pattern) or fnmatch.fnmatch(path_str, pattern):
+def _matches_exclude_pattern(rel_path: str, pattern: str) -> bool:
+    """Check if a path relative to the scan root matches a single exclude pattern.
+
+    Patterns only ever see the root-relative path: directories above the scan
+    root (e.g. a checkout living under ``.worktrees/`` or ``build/``) must not
+    exclude the project itself.
+    """
+    if fnmatch.fnmatch(rel_path, pattern):
         return True
     if "**" not in pattern:
         return False
@@ -83,8 +82,7 @@ def _matches_exclude_pattern(rel_path: str, path_str: str, pattern: str) -> bool
 def should_exclude(path: Path, exclude_patterns: list[str], base_path: Path) -> bool:
     """Check if path matches any exclude pattern."""
     rel_path = _compute_rel_path(path, base_path)
-    path_str = str(path)
-    return any(_matches_exclude_pattern(rel_path, path_str, p) for p in exclude_patterns)
+    return any(_matches_exclude_pattern(rel_path, p) for p in exclude_patterns)
 
 
 def scan_directory(

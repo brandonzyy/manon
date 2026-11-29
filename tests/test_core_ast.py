@@ -1,7 +1,7 @@
 """Tests for the core AST helpers."""
 from pathlib import Path
 
-from codeindex.scanner import should_exclude
+from codeindex.scanner import scan_directory, should_exclude
 
 from core.ast import (
     PROJECTS_DIR,
@@ -90,6 +90,18 @@ class TestScanConfig:
         config, root, _ = _load_scan_config(str(tmp_path))
         for name in (".worktrees", ".codex-worktrees"):
             assert should_exclude(tmp_path / name, config.exclude, root)
+
+    def test_scan_root_inside_isolated_worktree_indexes_its_own_files(self, tmp_path):
+        for name in (".worktrees", ".codex-worktrees", "build", "tests"):
+            checkout = tmp_path / name / "copy"
+            (checkout / "src").mkdir(parents=True)
+            (checkout / "src" / "main.py").write_text("x = 1", encoding="utf-8")
+            (checkout / ".worktrees" / "nested").mkdir(parents=True)
+            (checkout / ".worktrees" / "nested" / "duplicate.py").write_text("x = 1", encoding="utf-8")
+
+            config, root, _ = _load_scan_config(str(checkout))
+            files = scan_directory(root, config, root).files
+            assert [f.relative_to(root).as_posix() for f in files] == ["src/main.py"], name
 
 
 class TestAnalysisSignals:
