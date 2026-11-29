@@ -163,6 +163,15 @@ deleted file mode 100644
 
 
 class TestRiskAssessorEdgeCases:
+    def test_jest_tests_dir_change_is_test_only(self):
+        assessor = RiskAssessor()
+        sym = ChangedSymbol(name="renders", file="src/__tests__/widget.ts", change_type=ChangeType.MODIFIED)
+        callers = [Caller(name=f"c{i}", file="b.py") for i in range(5)]
+        ir = ImpactResult(commit="x", changed_symbols=[sym], direct_callers=callers)
+        risk = assessor.assess(ir)
+        assert risk.level == "low"
+        assert "仅测试变更" in risk.reason
+
     def test_medium_risk(self):
         assessor = RiskAssessor()
         callers = [Caller(name=f"c{i}", file="b.py") for i in range(5)]
@@ -192,20 +201,6 @@ class TestRiskAssessorEdgeCases:
         ir = ImpactResult(commit="x", changed_symbols=[], direct_callers=callers)
         risk = assessor.assess(ir)
         assert risk.level == "medium"
-
-
-class TestRiskAssessorIsTestFile:
-    def test_test_paths(self):
-        assert RiskAssessor._is_test_file("tests/test_foo.py")
-        assert RiskAssessor._is_test_file("test/test_bar.py")
-        assert RiskAssessor._is_test_file("src/tests/test_baz.py")
-        assert RiskAssessor._is_test_file("foo_test.py")
-        assert RiskAssessor._is_test_file("src/test_utils.py")
-
-    def test_non_test_paths(self):
-        assert not RiskAssessor._is_test_file("src/core.py")
-        assert not RiskAssessor._is_test_file("auth/login.py")
-        assert not RiskAssessor._is_test_file("")
 
 
 class TestCoreModules:

@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Any
 
 import networkx as nx
 
+from .source_paths import is_test_file
+
 if TYPE_CHECKING:
     from .store import CodeGraph
 
@@ -152,7 +154,7 @@ def _is_dc_entry_point(nid: str, data: dict) -> bool:
     decorators = data.get("decorators", [])
     is_script = fp.startswith("scripts/") or "/scripts/" in fp
     if name.startswith("__") and name.endswith("__"): return True
-    if _is_test_file(fp): return True
+    if is_test_file(fp): return True
     if kind == "class": return True
     if kind in _STRUCTURAL_KINDS: return True
     if decorators: return True
@@ -290,16 +292,6 @@ def compute_graph_metrics(graph: "CodeGraph") -> dict[str, Any]:
     }
 
 
-def _is_test_file(file_path: str) -> bool:
-    """Check if a file path looks like a test file."""
-    fp = file_path.replace("\\", "/")
-    basename = fp.rsplit("/", 1)[-1]
-    if basename.startswith("test_") or ".test." in basename or ".spec." in basename or "_test." in basename:
-        return True
-    parts = fp.split("/")
-    return any(p in ("tests", "test", "__tests__") for p in parts[:-1])
-
-
 def _load_debt_scan_config(repo_path: Path):
     """Load a scan config for debt analysis without importing core.ast."""
     from codeindex.config import Config
@@ -330,12 +322,9 @@ def _load_debt_scan_config(repo_path: Path):
 
 def scan_file(file_path: Path, root: Path) -> dict[str, int]:
     """Scan a single file under ``root`` for tech debt markers (TODO/HACK/FIXME/:any)."""
-    try:
-        content = file_path.read_text(encoding="utf-8", errors="replace")
-    except Exception:
-        return {}
+    content = file_path.read_text(encoding="utf-8", errors="replace")
     suffix = file_path.suffix.lower()
-    is_test = _is_test_file(file_path.relative_to(root).as_posix())
+    is_test = is_test_file(file_path.relative_to(root).as_posix())
     result = {"todos": 0, "any_count": 0, "lines": len(content.split("\n"))}
     if is_test:
         return result
@@ -347,30 +336,14 @@ def scan_file(file_path: Path, root: Path) -> dict[str, int]:
 
 def scan_directory_debt(repo_path: Path) -> dict[str, int]:
     """Scan all source files for tech debt markers. Returns totals."""
+    from codeindex.scanner import scan_directory
+
     total_todos = 0
     total_any = 0
     total_lines = 0
-    try:
-        from codeindex.scanner import scan_directory
-
-        config, root = _load_debt_scan_config(repo_path)
-        files = scan_directory(root, config, root).files
-    except Exception:
-        try:
-            from codeindex.config import Config
-            from codeindex.scanner import scan_directory
-
-            root = repo_path
-            config = Config.load(root / ".codeindex.yaml")
-            files = scan_directory(root, config, root).files
-        except Exception:
-            # Fallback: glob common source files
-            root = repo_path
-            files = []
-            for ext in ("*.py", "*.ts", "*.tsx", "*.js", "*.jsx", "*.java", "*.go"):
-                files.extend(root.rglob(ext))
-    for f in files:
-        h = scan_file(Path(f), root)
+    config, root = _load_debt_scan_config(repo_path)
+    for f in scan_directory(root, config, root).files:
+        h = scan_file(f, root)
         total_todos += h.get("todos", 0)
         total_any += h.get("any_count", 0)
         total_lines += h.get("lines", 0)

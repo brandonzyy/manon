@@ -195,17 +195,6 @@ class TestRiskAssessor:
         assert ra.low == 5
         assert ra.high == 15
 
-    def test_is_test_file(self):
-        """Should identify test files."""
-        ra = RiskAssessor()
-        assert ra._is_test_file("tests/test_main.py")
-        assert ra._is_test_file("test/test_util.py")
-        assert ra._is_test_file("src/tests/test_foo.py")
-        assert ra._is_test_file("foo_test.py")
-        assert ra._is_test_file("test_bar.py")
-        assert not ra._is_test_file("src/main.py")
-        assert not ra._is_test_file("lib/utils.py")
-
     def test_assess_low_risk(self):
         """Should assess low risk for minimal changes."""
         ra = RiskAssessor()

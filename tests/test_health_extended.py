@@ -3,7 +3,7 @@ import pytest
 from pathlib import Path
 
 from matrixone_graph.health import (
-    _entity_module, _is_test_file, _compute_mc, _compute_cd,
+    _entity_module, _compute_mc, _compute_cd,
     _compute_fi, _compute_dc, _compute_fs, _compute_mf, _compute_re,
     _score_mc, _score_cd, _score_fi, _score_dc,
     _score_fs, _score_td, _score_mf, _score_re,
@@ -22,26 +22,6 @@ class TestEntityModule:
 
     def test_empty(self):
         assert _entity_module("") == ""
-
-
-class TestIsTestFile:
-    def test_test_prefix(self):
-        assert _is_test_file("tests/test_foo.py")
-
-    def test_test_dir(self):
-        assert _is_test_file("tests/helpers.py")
-
-    def test_spec_file(self):
-        assert _is_test_file("src/foo.spec.ts")
-
-    def test_test_suffix(self):
-        assert _is_test_file("src/foo_test.py")
-
-    def test_regular_file(self):
-        assert not _is_test_file("src/foo.py")
-
-    def test_windows_path(self):
-        assert _is_test_file("tests\\test_foo.py")
 
 
 class TestScoreFunctions:
@@ -165,8 +145,8 @@ class TestScanFile:
         assert result["any_count"] == 2
 
     def test_scan_nonexistent(self, tmp_path):
-        result = scan_file(tmp_path / "nope.py", tmp_path)
-        assert result == {}
+        with pytest.raises(FileNotFoundError):
+            scan_file(tmp_path / "nope.py", tmp_path)
 
     def test_scan_empty_file(self, tmp_path):
         f = tmp_path / "empty.py"
