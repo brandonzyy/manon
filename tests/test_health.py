@@ -1,8 +1,6 @@
 """Tests for matrixone_graph.health — scoring functions and graph metrics."""
-import pytest
-
 from matrixone_graph.health import (
-    _entity_module, _is_test_file,
+    _entity_module,
     _score_mc, _score_cd, _score_fi, _score_dc,
     _score_fs, _score_td, _score_mf, _score_re,
     compute_graph_metrics, compute_score, scan_file,
@@ -22,22 +20,6 @@ class TestEntityModule:
 
     def test_empty(self):
         assert _entity_module("") == ""
-
-
-class TestIsTestFile:
-    @pytest.mark.parametrize("path,expected", [
-        ("src/tests/test_foo.py", True),
-        ("src/foo.test.ts", True),
-        ("src/foo.spec.js", True),
-        ("src/__tests__/bar.ts", True),
-        ("src/utils/helper.py", False),
-        ("src/test/integration.py", True),
-        ("tests/test_mod.py", True),
-        ("test_standalone.py", True),
-        ("foo_test.go", True),
-    ])
-    def test_patterns(self, path, expected):
-        assert _is_test_file(path) == expected
 
 
 # ── Scoring function tests ───────────────────────────

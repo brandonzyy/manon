@@ -3,7 +3,7 @@ import pytest
 from pathlib import Path
 
 from matrixone_graph.health import (
-    _entity_module, _is_test_file, _compute_mc, _compute_cd,
+    _entity_module, _compute_mc, _compute_cd,
     _compute_fi, _compute_dc, _compute_fs, _compute_mf, _compute_re,
     _score_mc, _score_cd, _score_fi, _score_dc,
     _score_fs, _score_td, _score_mf, _score_re,
@@ -22,26 +22,6 @@ class TestEntityModule:
 
     def test_empty(self):
         assert _entity_module("") == ""
-
-
-class TestIsTestFile:
-    def test_test_prefix(self):
-        assert _is_test_file("tests/test_foo.py")
-
-    def test_test_dir(self):
-        assert _is_test_file("tests/helpers.py")
-
-    def test_spec_file(self):
-        assert _is_test_file("src/foo.spec.ts")
-
-    def test_test_suffix(self):
-        assert _is_test_file("src/foo_test.py")
-
-    def test_regular_file(self):
-        assert not _is_test_file("src/foo.py")
-
-    def test_windows_path(self):
-        assert _is_test_file("tests\\test_foo.py")
 
 
 class TestScoreFunctions:
@@ -149,29 +129,29 @@ class TestScanFile:
     def test_scan_python_file(self, tmp_path):
         f = tmp_path / "code.py"
         f.write_text("# TODO: fix this\nx = 1\n# FIXME: broken\n")
-        result = scan_file(f)
+        result = scan_file(f, tmp_path)
         assert result["todos"] == 2
 
     def test_scan_test_file(self, tmp_path):
         f = tmp_path / "test_foo.py"
         f.write_text("# TODO: add more tests\n")
-        result = scan_file(f)
+        result = scan_file(f, tmp_path)
         assert result["todos"] == 0  # test files excluded
 
     def test_scan_ts_any(self, tmp_path):
         f = tmp_path / "code.ts"
         f.write_text("const x: any = 1;\nconst y: any = 2;\n")
-        result = scan_file(f)
+        result = scan_file(f, tmp_path)
         assert result["any_count"] == 2
 
     def test_scan_nonexistent(self, tmp_path):
-        result = scan_file(tmp_path / "nope.py")
-        assert result == {}
+        with pytest.raises(FileNotFoundError):
+            scan_file(tmp_path / "nope.py", tmp_path)
 
     def test_scan_empty_file(self, tmp_path):
         f = tmp_path / "empty.py"
         f.write_text("")
-        result = scan_file(f)
+        result = scan_file(f, tmp_path)
         assert result["todos"] == 0
 
 
@@ -195,6 +175,17 @@ class TestScanDirectoryDebt:
 
         assert result["todos"] == 1
         assert result["total_lines"] < 10
+
+    def test_scan_directory_under_test_named_ancestor_counts_debt(self, tmp_path):
+        for ancestor in ("tests", "test", "__tests__"):
+            checkout = tmp_path / ancestor / "copy"
+            (checkout / "src").mkdir(parents=True)
+            (checkout / "src" / "main.py").write_text("# TODO: keep\nx = 1\n")
+            (checkout / "tests").mkdir()
+            (checkout / "tests" / "helpers.py").write_text("# TODO: ignored in tests\n")
+
+            assert scan_directory_debt(checkout)["todos"] == 1, ancestor
+            assert scan_file(checkout / "tests" / "helpers.py", checkout)["todos"] == 0, ancestor
 
 
 class TestComputeScore:

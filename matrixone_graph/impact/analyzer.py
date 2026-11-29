@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..source_paths import is_test_file
 from ..store import CodeGraph
 
 from .models import ChangedSymbol, ChangedFile, Caller, ImpactResult
@@ -53,7 +54,7 @@ class ImpactAnalyzer:
         direct.extend(lazy_callers)
 
         modules = self._affected_modules(symbols, direct, indirect)
-        tests = [c.file for c in direct + indirect if self._is_test(c.file)]
+        tests = [c.file for c in direct + indirect if is_test_file(c.file)]
         result = ImpactResult(
             commit=commit, changed_symbols=symbols,
             changed_files=files or [],
@@ -180,15 +181,3 @@ class ImpactAnalyzer:
         if not fp.endswith(".py"):
             return ""
         return fp[:-3].replace("/", ".").replace("\\", ".").lstrip(".")
-
-    @staticmethod
-    def _is_test(fp: str) -> bool:
-        if not fp:
-            return False
-        fp_lower = fp.replace("\\", "/")
-        return (
-            fp_lower.startswith("tests/") or fp_lower.startswith("test/")
-            or "/tests/" in fp_lower or "/test/" in fp_lower
-            or fp_lower.endswith("_test.py")
-            or "test_" in Path(fp_lower).name
-        )

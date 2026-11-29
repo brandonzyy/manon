@@ -1,8 +1,7 @@
 """Risk assessment for impact analysis."""
 from __future__ import annotations
 
-from pathlib import Path
-
+from ..source_paths import is_test_file
 from .models import ChangedSymbol, ImpactResult, RiskAssessment
 
 CORE_MODULES = {
@@ -21,19 +20,6 @@ class RiskAssessor:
     def __init__(self, low: int = 3, high: int = 10) -> None:
         self.low = low
         self.high = high
-
-    @staticmethod
-    def _is_test_file(fp: str) -> bool:
-        """Check if a file path is a test file."""
-        if not fp:
-            return False
-        fp_lower = fp.replace("\\", "/")
-        return (
-            fp_lower.startswith("tests/") or fp_lower.startswith("test/")
-            or "/tests/" in fp_lower or "/test/" in fp_lower
-            or fp_lower.endswith("_test.py")
-            or "test_" in Path(fp_lower).name
-        )
 
     def _compute_base_level(
         self, total: int, is_core: bool, many_modules: bool, n_modules: int,
@@ -60,12 +46,12 @@ class RiskAssessor:
         return level, reasons, suggestions
 
     def assess(self, result: ImpactResult) -> RiskAssessment:
-        test_only = bool(result.changed_symbols) and all(self._is_test_file(s.file) for s in result.changed_symbols)
+        test_only = bool(result.changed_symbols) and all(is_test_file(s.file) for s in result.changed_symbols)
         total = len(result.direct_callers) + len(result.indirect_callers)
         is_core = any(any(c in s.file.lower() for c in CORE_MODULES) for s in result.changed_symbols)
         many_modules = len(result.affected_modules) >= 5
         public_changed = [] if test_only else [
-            s for s in result.changed_symbols if not s.name.startswith("_") and not self._is_test_file(s.file)
+            s for s in result.changed_symbols if not s.name.startswith("_") and not is_test_file(s.file)
         ]
         has_heavy_public = any(s.lines_changed > 20 for s in public_changed)
 

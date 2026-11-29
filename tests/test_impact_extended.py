@@ -163,6 +163,22 @@ deleted file mode 100644
 
 
 class TestRiskAssessorEdgeCases:
+    @pytest.mark.parametrize("file,test_only", [
+        ("src/__tests__/widget.ts", True),
+        ("src/foo.spec.ts", True),
+        ("src/foo.test.ts", True),
+        ("src/foo_test.go", True),
+        ("src/pytest_plugin.py", False),
+        ("src/latest_x.py", False),
+    ])
+    def test_test_only_follows_shared_classification(self, file, test_only):
+        assessor = RiskAssessor()
+        sym = ChangedSymbol(name="renders", file=file, change_type=ChangeType.MODIFIED)
+        callers = [Caller(name=f"c{i}", file="b.py") for i in range(5)]
+        risk = assessor.assess(ImpactResult(commit="x", changed_symbols=[sym], direct_callers=callers))
+        assert ("仅测试变更" in risk.reason) is test_only
+        assert risk.level == ("low" if test_only else "medium")
+
     def test_medium_risk(self):
         assessor = RiskAssessor()
         callers = [Caller(name=f"c{i}", file="b.py") for i in range(5)]
@@ -194,20 +210,6 @@ class TestRiskAssessorEdgeCases:
         assert risk.level == "medium"
 
 
-class TestRiskAssessorIsTestFile:
-    def test_test_paths(self):
-        assert RiskAssessor._is_test_file("tests/test_foo.py")
-        assert RiskAssessor._is_test_file("test/test_bar.py")
-        assert RiskAssessor._is_test_file("src/tests/test_baz.py")
-        assert RiskAssessor._is_test_file("foo_test.py")
-        assert RiskAssessor._is_test_file("src/test_utils.py")
-
-    def test_non_test_paths(self):
-        assert not RiskAssessor._is_test_file("src/core.py")
-        assert not RiskAssessor._is_test_file("auth/login.py")
-        assert not RiskAssessor._is_test_file("")
-
-
 class TestCoreModules:
     def test_known_modules(self):
         assert "auth" in CORE_MODULES
@@ -229,12 +231,6 @@ class TestImpactAnalyzerHelpers:
         assert ImpactAnalyzer._file_to_module("foo/bar.py") == "foo.bar"
         assert ImpactAnalyzer._file_to_module("simple.py") == "simple"
         assert ImpactAnalyzer._file_to_module("not_python.js") == ""
-
-    def test_is_test(self):
-        assert ImpactAnalyzer._is_test("tests/test_foo.py")
-        assert ImpactAnalyzer._is_test("src/foo_test.py")
-        assert not ImpactAnalyzer._is_test("src/foo.py")
-        assert not ImpactAnalyzer._is_test("")
 
     def test_find_entity_ids(self, tmp_path):
         g = self._make_graph()
