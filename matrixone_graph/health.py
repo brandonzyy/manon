@@ -328,14 +328,14 @@ def _load_debt_scan_config(repo_path: Path):
 
 # ── TD: Static scan for tech debt markers ────────────────
 
-def scan_file(file_path: Path) -> dict[str, int]:
-    """Scan a single file for tech debt markers (TODO/HACK/FIXME/:any)."""
+def scan_file(file_path: Path, root: Path) -> dict[str, int]:
+    """Scan a single file under ``root`` for tech debt markers (TODO/HACK/FIXME/:any)."""
     try:
         content = file_path.read_text(encoding="utf-8", errors="replace")
     except Exception:
         return {}
     suffix = file_path.suffix.lower()
-    is_test = _is_test_file(str(file_path))
+    is_test = _is_test_file(file_path.relative_to(root).as_posix())
     result = {"todos": 0, "any_count": 0, "lines": len(content.split("\n"))}
     if is_test:
         return result
@@ -360,15 +360,17 @@ def scan_directory_debt(repo_path: Path) -> dict[str, int]:
             from codeindex.config import Config
             from codeindex.scanner import scan_directory
 
-            config = Config.load(repo_path / ".codeindex.yaml")
-            files = scan_directory(repo_path, config, repo_path).files
+            root = repo_path
+            config = Config.load(root / ".codeindex.yaml")
+            files = scan_directory(root, config, root).files
         except Exception:
             # Fallback: glob common source files
+            root = repo_path
             files = []
             for ext in ("*.py", "*.ts", "*.tsx", "*.js", "*.jsx", "*.java", "*.go"):
-                files.extend(repo_path.rglob(ext))
+                files.extend(root.rglob(ext))
     for f in files:
-        h = scan_file(Path(f))
+        h = scan_file(Path(f), root)
         total_todos += h.get("todos", 0)
         total_any += h.get("any_count", 0)
         total_lines += h.get("lines", 0)

@@ -149,29 +149,29 @@ class TestScanFile:
     def test_scan_python_file(self, tmp_path):
         f = tmp_path / "code.py"
         f.write_text("# TODO: fix this\nx = 1\n# FIXME: broken\n")
-        result = scan_file(f)
+        result = scan_file(f, tmp_path)
         assert result["todos"] == 2
 
     def test_scan_test_file(self, tmp_path):
         f = tmp_path / "test_foo.py"
         f.write_text("# TODO: add more tests\n")
-        result = scan_file(f)
+        result = scan_file(f, tmp_path)
         assert result["todos"] == 0  # test files excluded
 
     def test_scan_ts_any(self, tmp_path):
         f = tmp_path / "code.ts"
         f.write_text("const x: any = 1;\nconst y: any = 2;\n")
-        result = scan_file(f)
+        result = scan_file(f, tmp_path)
         assert result["any_count"] == 2
 
     def test_scan_nonexistent(self, tmp_path):
-        result = scan_file(tmp_path / "nope.py")
+        result = scan_file(tmp_path / "nope.py", tmp_path)
         assert result == {}
 
     def test_scan_empty_file(self, tmp_path):
         f = tmp_path / "empty.py"
         f.write_text("")
-        result = scan_file(f)
+        result = scan_file(f, tmp_path)
         assert result["todos"] == 0
 
 
@@ -195,6 +195,18 @@ class TestScanDirectoryDebt:
 
         assert result["todos"] == 1
         assert result["total_lines"] < 10
+
+    def test_scan_directory_under_test_named_ancestor_counts_debt(self, tmp_path):
+        for ancestor in ("tests", "test", "__tests__"):
+            checkout = tmp_path / ancestor / "copy"
+            (checkout / "src").mkdir(parents=True)
+            (checkout / "src" / "main.py").write_text("# TODO: keep\nx = 1\n")
+            (checkout / "tests").mkdir()
+            (checkout / "tests" / "helpers.py").write_text("# TODO: ignored in tests\n")
+
+            result = scan_directory_debt(checkout)
+
+            assert result["todos"] == 1, ancestor
 
 
 class TestComputeScore:
