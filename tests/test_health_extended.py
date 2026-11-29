@@ -204,9 +204,8 @@ class TestScanDirectoryDebt:
             (checkout / "tests").mkdir()
             (checkout / "tests" / "helpers.py").write_text("# TODO: ignored in tests\n")
 
-            result = scan_directory_debt(checkout)
-
-            assert result["todos"] == 1, ancestor
+            assert scan_directory_debt(checkout)["todos"] == 1, ancestor
+            assert scan_file(checkout / "tests" / "helpers.py", checkout)["todos"] == 0, ancestor
 
 
 class TestComputeScore:
