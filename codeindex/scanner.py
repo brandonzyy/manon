@@ -50,14 +50,8 @@ def get_language_extensions(languages: list[str]) -> set[str]:
 
 
 def _compute_rel_path(path: Path, base_path: Path) -> str:
-    """Compute normalized relative path string, falling back gracefully on Windows."""
-    try:
-        return str(path.relative_to(base_path)).replace("\\", "/")
-    except ValueError:
-        try:
-            return str(path.resolve().relative_to(base_path.resolve())).replace("\\", "/")
-        except ValueError:
-            return str(path).replace("\\", "/")
+    """Return ``path`` relative to the scan root in posix form."""
+    return path.relative_to(base_path).as_posix()
 
 
 def _matches_exclude_pattern(rel_path: str, pattern: str) -> bool:
