@@ -12,7 +12,7 @@ from .framework_detection import detect_test_patterns  # noqa: F401 (re-exported
 # Kept in sync with config._ALWAYS_EXCLUDE but as simple basenames for os.walk.
 _SKIP_DIRS = frozenset({
     ".git", ".svn", ".hg",
-    ".venv", "venv", "__pycache__", ".tox", ".nox",
+    ".venv", "venv", "site-packages", "__pycache__", ".tox", ".nox",
     ".mypy_cache", ".pytest_cache", ".ruff_cache",
     "node_modules", ".yarn", ".pnpm-store", "bower_components",
     "dist", "build", "out", "target", "_build",

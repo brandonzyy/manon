@@ -79,20 +79,34 @@ class TestScanConfig:
         assert "**/.git/**" in always
         assert "**/.worktrees/**" in always
         assert "**/.codex-worktrees/**" in always
+        assert "**/.claude/worktrees/**" in always
         assert "**/node_modules/**" in always
 
     def test_load_scan_config_excludes_isolated_worktrees(self, tmp_path):
-        for name in (".worktrees", ".codex-worktrees"):
+        for name in (".worktrees", ".codex-worktrees", ".claude/worktrees"):
             path = tmp_path / name / "copy"
             path.mkdir(parents=True)
             (path / "duplicate.py").write_text("x = 1", encoding="utf-8")
 
         config, root, _ = _load_scan_config(str(tmp_path))
-        for name in (".worktrees", ".codex-worktrees"):
+        for name in (".worktrees", ".codex-worktrees", ".claude/worktrees"):
             assert should_exclude(tmp_path / name, config.exclude, root)
+        files = scan_directory(root, config, root).files
+        assert files == []
+
+    def test_scan_skips_site_packages_of_nested_custom_named_venv(self, tmp_path):
+        pkg = tmp_path / "tools" / ".venv-p0" / "lib" / "python3.12" / "site-packages" / "fastapi"
+        pkg.mkdir(parents=True)
+        (pkg / "applications.py").write_text("x = 1", encoding="utf-8")
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "main.py").write_text("x = 1", encoding="utf-8")
+
+        config, root, _ = _load_scan_config(str(tmp_path))
+        files = scan_directory(root, config, root).files
+        assert [f.relative_to(root).as_posix() for f in files] == ["src/main.py"]
 
     def test_scan_root_inside_isolated_worktree_indexes_its_own_files(self, tmp_path):
-        for name in (".worktrees", ".codex-worktrees", "build", "tests"):
+        for name in (".worktrees", ".codex-worktrees", ".claude/worktrees", "build", "tests"):
             checkout = tmp_path / name / "copy"
             (checkout / "src").mkdir(parents=True)
             (checkout / "src" / "main.py").write_text("x = 1", encoding="utf-8")
