@@ -11,9 +11,9 @@ _ALWAYS_EXCLUDE = [
     # Isolated checkouts are copies of the main worktree, never independent
     # source roots. Indexing them duplicates entities and makes incremental
     # sync report worktree churn as project changes.
-    "**/.worktrees/**", "**/.codex-worktrees/**",
-    # Python
-    "**/.venv/**", "**/venv/**", "**/__pycache__/**",
+    "**/.worktrees/**", "**/.codex-worktrees/**", "**/.claude/worktrees/**",
+    # Python（site-packages 兜住任意命名、任意深度的虚拟环境里的第三方库）
+    "**/.venv/**", "**/venv/**", "**/site-packages/**", "**/__pycache__/**",
     "**/*.egg-info/**", "**/.tox/**", "**/.nox/**",
     "**/.mypy_cache/**", "**/.pytest_cache/**", "**/.ruff_cache/**",
     # Node / JS / TS
