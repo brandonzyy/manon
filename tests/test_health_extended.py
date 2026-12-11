@@ -176,6 +176,19 @@ class TestScanDirectoryDebt:
         assert result["todos"] == 1
         assert result["total_lines"] < 10
 
+    def test_scan_directory_skips_isolated_checkouts_and_site_packages(self, tmp_path):
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "main.py").write_text("# TODO: keep\nx = 1\n")
+        for name in (".worktrees", ".claude/worktrees"):
+            checkout = tmp_path / name / "wt" / "src"
+            checkout.mkdir(parents=True)
+            (checkout / "a.py").write_text("# TODO: ignored in isolated checkout\n")
+        pkg = tmp_path / "tools" / ".venv-p0" / "lib" / "python3.12" / "site-packages"
+        pkg.mkdir(parents=True)
+        (pkg / "y.py").write_text("# TODO: ignored in third-party code\n")
+
+        assert scan_directory_debt(tmp_path)["todos"] == 1
+
     def test_scan_directory_under_test_named_ancestor_counts_debt(self, tmp_path):
         for ancestor in ("tests", "test", "__tests__"):
             checkout = tmp_path / ancestor / "copy"
