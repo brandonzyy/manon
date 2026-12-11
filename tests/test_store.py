@@ -75,6 +75,15 @@ class TestCodeGraph:
         assert g.has_entity("x")
         assert not g.has_entity("y")
 
+    def test_find_entity_ids_matches_name_and_file(self):
+        g = self._make_graph()
+        g.add_entity(Entity(id="other.B", kind="function", name="B", file_path="other.py"))
+        g.add_relation(Relation(src_id="mod.B", tgt_id="ext.B", kind="calls"))  # phantom ext.B
+        assert g.find_entity_ids("B", "mod.py") == ["mod.B"]
+        assert g.find_entity_ids("B", "other.py") == ["other.B"]
+        assert g.find_entity_ids("B", "") == []
+        assert g.find_entity_ids("nonexistent", "mod.py") == []
+
     def test_entity_count(self):
         g = self._make_graph()
         assert g.entity_count == 3

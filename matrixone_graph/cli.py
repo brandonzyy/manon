@@ -621,19 +621,25 @@ def graph(symbol: str, direction: str, depth: int, json_output: bool):
 
 
 @kg.command()
-@click.option("--commit", default="HEAD", help="分析目标提交")
+@click.option("--commit", default=None, help="分析单个提交（缺省 HEAD）")
+@click.option("--base", default=None, help="分析 <base>...HEAD 区间（PR 全量差异，自合并基起算）；与 --commit 互斥")
 @click.option("--max-depth", default=2, type=int, help="传播追踪深度")
 @click.option("-j", "--json-output", is_flag=True)
-def impact(commit: str, max_depth: int, json_output: bool):
-    """commit 级影响传播分析（无 LLM 调用）。"""
+def impact(commit: str | None, base: str | None, max_depth: int, json_output: bool):
+    """commit / PR 区间影响传播分析（无 LLM 调用）。"""
+    if commit is not None and base is not None:
+        raise click.UsageError("--commit 与 --base 只能二选一")
     repo = Path(".").resolve()
     mg = _mg(repo)
-    result = mg.impact_commit(commit=commit, max_depth=max_depth)
+    if base is not None:
+        result = mg.impact_branch(base, max_depth=max_depth)
+    else:
+        result = mg.impact_commit(commit="HEAD" if commit is None else commit, max_depth=max_depth)
     record_query(repo, "impact")
     if json_output:
         click.echo(json.dumps(result, ensure_ascii=False, indent=2))
     else:
-        console.print(f"影响分析: commit {commit}")
+        console.print(f"影响分析: {result['commit']}")
         console.print(f"  变更文件: {len(result.get('changed_files', []))}")
         console.print(f"  变更符号: {len(result.get('changed_symbols', []))}")
         risk = result.get("risk", {})

@@ -8,10 +8,11 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import httpx
+import pytest
 from click.testing import CliRunner
 
 from matrixone_graph.cli import LAST_QUERY_FILE, MANON_DIR, _get_embedding_url, kg, record_query
-from matrixone_graph.store import Chunk, CodeGraph, Entity, VectorIndex
+from matrixone_graph.store import Chunk, CodeGraph, Entity, Relation, VectorIndex
 
 
 def _clean_git_env(home: Path) -> dict[str, str]:
@@ -278,3 +279,109 @@ class TestLastQueryState:
             res_dq = runner.invoke(kg, ["deep-query", "where is foo"])
             assert res_dq.exit_code != 0
             assert not state_path.exists()
+
+
+_IMPACT_MOD_V1 = """def helper():
+    return 0
+
+
+def foo():
+    return helper() + 1
+
+
+def bar():
+    return foo() + baz()
+
+
+def baz():
+    return bar()
+"""
+
+
+def _git(root: Path, env: dict[str, str], *args: str) -> None:
+    subprocess.run(["git", *args], cwd=root, env=env, check=True)
+
+
+def _commit_file(root: Path, env: dict[str, str], text: str, msg: str) -> None:
+    (root / "mod.py").write_text(text, encoding="utf-8")
+    _git(root, env, "add", "mod.py")
+    _git(root, env, "commit", "-q", "-m", msg)
+
+
+def _seed_call_graph(root: Path) -> None:
+    """helper ← foo ← bar ⇄ baz（calls），consumer 模块 imports foo；other.py 另有同名 foo ← qux。"""
+    kg_dir = root / MANON_DIR / "graph"
+    kg_dir.mkdir(parents=True, exist_ok=True)
+    g = CodeGraph()
+    for eid, name, fp, line in [
+        ("mod.helper", "helper", "mod.py", 1), ("mod.foo", "foo", "mod.py", 5),
+        ("mod.bar", "bar", "mod.py", 9), ("mod.baz", "baz", "mod.py", 13),
+        ("other.foo", "foo", "other.py", 1), ("other.qux", "qux", "other.py", 4),
+    ]:
+        g.add_entity(Entity(id=eid, name=name, kind="function", file_path=fp, line_start=line))
+    g.add_entity(Entity(id="consumer", name="consumer", kind="module", file_path="consumer.py"))
+    for src, tgt, kind in [
+        ("mod.foo", "mod.helper", "calls"), ("mod.bar", "mod.foo", "calls"),
+        ("mod.bar", "mod.baz", "calls"), ("mod.baz", "mod.bar", "calls"),
+        ("other.qux", "other.foo", "calls"), ("consumer", "mod.foo", "imports"),
+    ]:
+        g.add_relation(Relation(src_id=src, tgt_id=tgt, kind=kind))
+    g.save(kg_dir / "graph.json")
+
+
+class TestKgImpactCommand:
+    @pytest.fixture
+    def repo(self, tmp_path, monkeypatch):
+        for key in list(os.environ):
+            if key.startswith("GIT_"):
+                monkeypatch.delenv(key, raising=False)
+        root = tmp_path / "repo"
+        root.mkdir()
+        env = _clean_git_env(tmp_path)
+        _git(root, env, "init", "-q", "-b", "main")
+        _commit_file(root, env, _IMPACT_MOD_V1, "init")
+        _seed_call_graph(root)
+        monkeypatch.chdir(root)
+        return root, env
+
+    def test_commit_reports_callers_through_calls_and_imports_edges(self, repo):
+        root, env = repo
+        _commit_file(root, env, _IMPACT_MOD_V1.replace("helper() + 1", "helper() + 2"), "change foo")
+
+        res = CliRunner().invoke(kg, ["impact", "--commit", "HEAD", "-j"], env=env)
+
+        assert res.exit_code == 0, res.output
+        data = json.loads(res.output)
+        assert [s["name"] for s in data["changed_symbols"]] == ["foo"]
+        # 调用方只取入边：被调方 helper 不算；同名异文件 other.foo 的调用方 qux 不算
+        assert data["direct_callers"] == [
+            {"name": "bar", "file": "mod.py", "line": 9},
+            {"name": "consumer", "file": "consumer.py", "line": 0},
+        ]
+        assert data["indirect_callers"] == [{"name": "baz", "file": "mod.py", "line": 13, "depth": 2}]
+        assert data["propagation_chains"] == ["foo → bar → baz"]
+        assert data["boundary_callers_count"] == 1
+
+    def test_base_analyzes_merge_base_range(self, repo):
+        root, env = repo
+        _git(root, env, "checkout", "-q", "-b", "feature")
+        v2 = _IMPACT_MOD_V1.replace("helper() + 1", "helper() + 2")
+        _commit_file(root, env, v2, "change foo")
+        _commit_file(root, env, v2.replace("    return bar()", "    return bar() + 0"), "change baz")
+        # main 在分叉后另改 helper：三点区间不应把它算进 feature 的变更
+        _git(root, env, "checkout", "-q", "main")
+        _commit_file(root, env, _IMPACT_MOD_V1.replace("return 0", "return -1"), "change helper on main")
+        _git(root, env, "checkout", "-q", "feature")
+
+        res = CliRunner().invoke(kg, ["impact", "--base", "main", "-j"], env=env)
+
+        assert res.exit_code == 0, res.output
+        data = json.loads(res.output)
+        assert data["commit"] == "main...HEAD"
+        assert sorted(s["name"] for s in data["changed_symbols"]) == ["baz", "foo"]
+
+    def test_commit_and_base_are_mutually_exclusive(self, repo):
+        _root, env = repo
+        res = CliRunner().invoke(kg, ["impact", "--commit", "HEAD", "--base", "main"], env=env)
+        assert res.exit_code == 2
+        assert "--commit 与 --base 只能二选一" in res.output

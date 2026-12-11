@@ -35,8 +35,8 @@ class GitDiffParser:
     def staged(self) -> list[ChangedFile]:
         return self._parse(self._git("diff", "--cached", "--unified=0"))
 
-    def branch_diff(self, base: str, head: str = "HEAD") -> list[ChangedFile]:
-        return self._parse(self._git("diff", f"{base}..{head}", "--unified=0"))
+    def branch_diff(self, base: str) -> list[ChangedFile]:
+        return self._parse(self._git("diff", f"{base}...HEAD", "--unified=0"))
 
     def current_commit(self) -> str:
         return self._git("rev-parse", "--short", "HEAD").strip()

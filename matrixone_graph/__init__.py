@@ -129,6 +129,11 @@ class MatrixoneGraph:
         analyzer = ImpactAnalyzer(self._load_graph(), self.repo_path, max_depth)
         return analyzer.analyze_commit(commit).to_dict()
 
+    def impact_branch(self, base: str, *, max_depth: int = 2) -> dict:
+        from .impact import ImpactAnalyzer
+        analyzer = ImpactAnalyzer(self._load_graph(), self.repo_path, max_depth)
+        return analyzer.analyze_branch(base).to_dict()
+
     # -- Health scoring --
 
     async def health(self) -> dict:

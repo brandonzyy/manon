@@ -133,6 +133,13 @@ class CodeGraph:
     def has_entity(self, entity_id: str) -> bool:
         return entity_id in self._g
 
+    def find_entity_ids(self, name: str, file_path: str) -> list[str]:
+        """IDs of entities named ``name`` defined in ``file_path`` (phantoms have no file)."""
+        return [
+            nid for nid, d in self._g.nodes(data=True)
+            if d.get("name") == name and d.get("file_path") == file_path
+        ]
+
     def add_relation(self, rel: Relation) -> None:
         self._g.add_edge(rel.src_id, rel.tgt_id, **rel.to_dict())
         # Track which file is responsible for each phantom node created by this edge.

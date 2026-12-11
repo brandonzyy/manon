@@ -27,6 +27,7 @@ tests/           — 单元与集成用例
 ~/manon/manon-kg deep-query "..." --max-rounds 2   # LLM 多轮图谱问答
 ~/manon/manon-kg graph SYM --direction both --depth 1   # 符号调用关系遍历
 ~/manon/manon-kg impact --commit HEAD                  # commit 级影响传播
+~/manon/manon-kg impact --base origin/master           # PR 区间（base...HEAD）影响传播
 ~/manon/manon-kg health                                # 8 维健康度
 ~/manon/manon-kg status | clear
 ```

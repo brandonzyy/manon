@@ -232,18 +232,6 @@ class TestImpactAnalyzerHelpers:
         assert ImpactAnalyzer._file_to_module("simple.py") == "simple"
         assert ImpactAnalyzer._file_to_module("not_python.js") == ""
 
-    def test_find_entity_ids(self, tmp_path):
-        g = self._make_graph()
-        analyzer = ImpactAnalyzer(g, tmp_path, max_depth=2)
-        ids = analyzer._find_entity_ids("foo")
-        assert "mod.foo" in ids
-
-    def test_find_entity_ids_not_found(self, tmp_path):
-        g = self._make_graph()
-        analyzer = ImpactAnalyzer(g, tmp_path, max_depth=2)
-        ids = analyzer._find_entity_ids("nonexistent")
-        assert ids == []
-
     def test_affected_modules(self, tmp_path):
         g = self._make_graph()
         analyzer = ImpactAnalyzer(g, tmp_path, max_depth=2)
