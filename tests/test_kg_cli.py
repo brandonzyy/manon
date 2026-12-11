@@ -380,6 +380,12 @@ class TestKgImpactCommand:
         assert data["commit"] == "main...HEAD"
         assert sorted(s["name"] for s in data["changed_symbols"]) == ["baz", "foo"]
 
+    def test_unknown_base_fails_without_recording_query(self, repo):
+        root, env = repo
+        res = CliRunner().invoke(kg, ["impact", "--base", "nonexistent_rev_xyz", "-j"], env=env)
+        assert res.exit_code != 0
+        assert not (root / MANON_DIR / LAST_QUERY_FILE).exists()
+
     def test_commit_and_base_are_mutually_exclusive(self, repo):
         _root, env = repo
         res = CliRunner().invoke(kg, ["impact", "--commit", "HEAD", "--base", "main"], env=env)

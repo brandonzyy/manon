@@ -32,11 +32,6 @@ class ImpactAnalyzer:
         commit_hash = self._diff.current_commit() if commit == "HEAD" else commit[:7]
         return self._build_result(commit_hash, symbols, files)
 
-    def analyze_staged(self) -> ImpactResult:
-        files = self._diff.staged()
-        symbols = self._extractor.extract(files)
-        return self._build_result("staged", symbols, files)
-
     def analyze_branch(self, base: str) -> ImpactResult:
         """Analyze ``base...HEAD`` — everything HEAD adds since its merge-base with ``base``."""
         files = self._diff.branch_diff(base)
@@ -69,11 +64,13 @@ class ImpactAnalyzer:
         return result
 
     def _callers_via(self, eid: str, kind: str) -> list[Entity]:
-        """Entities with a ``kind`` edge pointing at ``eid`` (one hop, incoming only)."""
-        return [
-            ent for ent, rels in self.graph.neighbors(eid, depth=1, direction="callers")
-            if any(r.kind == kind and r.tgt_id == eid for r in rels)
-        ]
+        """Entities with a ``kind`` edge pointing at ``eid`` (one hop, incoming only), sorted by id
+        so the report and the truncated chain list are reproducible across runs."""
+        return sorted(
+            (ent for ent, rels in self.graph.neighbors(eid, depth=1, direction="callers")
+             if any(r.kind == kind and r.tgt_id == eid for r in rels)),
+            key=lambda ent: ent.id,
+        )
 
     def _find_callers(
         self, symbols: list[ChangedSymbol],
@@ -82,8 +79,9 @@ class ImpactAnalyzer:
 
         Changed symbols resolve to graph entities by name *and* file, so same-named
         symbols elsewhere (``main``, ``__init__`` …) do not contribute callers.
-        Returns (direct, indirect, chains, boundary_count); each caller is listed once,
-        at the depth it is first reached; chains run changed symbol → … → caller.
+        Every changed entity is walked one level at a time in lockstep, so each caller
+        is listed once at its shallowest depth from any changed symbol.
+        Returns (direct, indirect, chains, boundary_count); chains run changed symbol → … → caller.
         """
         direct: list[Caller] = []
         indirect: list[Caller] = []
@@ -91,33 +89,36 @@ class ImpactAnalyzer:
         seen: set[str] = set()
         boundary_count = 0
 
-        for sym in symbols:
-            for eid in self.graph.find_entity_ids(sym.name, sym.file):
-                visited = {eid}
-                frontier: list[tuple[str, list[str]]] = [(eid, [sym.name])]
-                for depth in range(1, self.max_depth + 1):
-                    next_frontier: list[tuple[str, list[str]]] = []
-                    for nid, path in frontier:
-                        for ent in self._callers_via(nid, "calls"):
-                            if ent.id in visited:
-                                continue
-                            visited.add(ent.id)
-                            chain = path + [ent.name]
-                            next_frontier.append((ent.id, chain))
-                            key = f"{ent.file_path}:{ent.name}"
-                            if key in seen:
-                                continue
-                            seen.add(key)
-                            caller = Caller(name=ent.name, file=ent.file_path,
-                                            line=ent.line_start, depth=depth)
-                            if depth == 1:
-                                direct.append(caller)
-                                continue
-                            indirect.append(caller)
-                            chains.append(" → ".join(chain))
-                            if depth == self.max_depth:
-                                boundary_count += 1
-                    frontier = next_frontier
+        # One walk per changed entity: (visited ids, frontier of (entity id, chain so far)).
+        walks: list[tuple[set[str], list[tuple[str, list[str]]]]] = [
+            ({eid}, [(eid, [sym.name])])
+            for sym in symbols
+            for eid in self.graph.find_entity_ids(sym.name, sym.file)
+        ]
+        for depth in range(1, self.max_depth + 1):
+            for visited, frontier in walks:
+                next_frontier: list[tuple[str, list[str]]] = []
+                for nid, path in frontier:
+                    for ent in self._callers_via(nid, "calls"):
+                        if ent.id in visited:
+                            continue
+                        visited.add(ent.id)
+                        chain = path + [ent.name]
+                        next_frontier.append((ent.id, chain))
+                        key = f"{ent.file_path}:{ent.name}"
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        caller = Caller(name=ent.name, file=ent.file_path,
+                                        line=ent.line_start, depth=depth)
+                        if depth == 1:
+                            direct.append(caller)
+                            continue
+                        indirect.append(caller)
+                        chains.append(" → ".join(chain))
+                        if depth == self.max_depth:
+                            boundary_count += 1
+                frontier[:] = next_frontier
 
         return direct, indirect, chains[:10], boundary_count
 
