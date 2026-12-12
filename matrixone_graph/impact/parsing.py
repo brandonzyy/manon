@@ -18,7 +18,8 @@ _C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 3
 # diff drivers, textconv filters, hunk merging, the diff algorithm, rename detection (on, with
 # git's default candidate limit of 1000 so huge ranges cannot stall), file order, how submodule
 # changes are shown and subdirectory-relative paths all change it. Binary detection is left to
-# git: forcing text would push whole binaries through the diff.
+# git: forcing text would push whole binaries through the diff. A modified file git deems
+# binary therefore has no hunks and no changed symbols; added and deleted files are whole-file.
 # quotepath on C-quotes every path with a byte outside printable ASCII, so paths survive the
 # text decode byte-exact; full blob ids keep the content reads unambiguous.
 _DIFF_ARGS = (
