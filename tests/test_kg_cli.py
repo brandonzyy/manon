@@ -444,6 +444,14 @@ class TestKgImpactCommand:
             ("mod.py", "foo"), ("模块.py", "gong"),
         ]
 
+    def test_non_utf8_source_is_analyzed_without_crashing(self, repo):
+        root, env = repo
+        (root / "legacy.py").write_bytes('def legacy():\n    return "中文"\n'.encode("gbk"))
+        _git(root, env, "add", "legacy.py")
+        _git(root, env, "commit", "-q", "-m", "add gbk source")
+
+        assert self._changed(env, "--commit", "HEAD") == [("legacy", "added")]
+
     def test_unknown_base_fails_without_recording_query(self, repo):
         root, env = repo
         res = CliRunner().invoke(kg, ["impact", "--base", "nonexistent_rev_xyz", "-j"], env=env)

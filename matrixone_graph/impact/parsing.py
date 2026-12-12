@@ -22,9 +22,11 @@ class GitDiffParser:
         self.repo_path = repo_path
 
     def _git(self, *args: str) -> str:
+        # Diff bodies carry file content in whatever encoding the repo uses; only paths and
+        # hunk headers are read, so undecodable bytes are replaced rather than fatal.
         r = subprocess.run(
             ["git", "-C", str(self.repo_path), *args],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=30,
         )
         if r.returncode != 0:
             raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")
