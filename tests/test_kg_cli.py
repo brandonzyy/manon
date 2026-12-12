@@ -380,6 +380,50 @@ class TestKgImpactCommand:
         assert data["commit"] == "main...HEAD"
         assert sorted(s["name"] for s in data["changed_symbols"]) == ["baz", "foo"]
 
+    @staticmethod
+    def _changed(env, *args):
+        res = CliRunner().invoke(kg, ["impact", *args, "-j"], env=env)
+        assert res.exit_code == 0, res.output
+        return [(s["name"], s["change_type"]) for s in json.loads(res.output)["changed_symbols"]]
+
+    def test_commit_parses_symbols_at_that_commit_not_the_working_tree(self, repo):
+        root, env = repo
+        v2 = _IMPACT_MOD_V1.replace("helper() + 1", "helper() + 2")
+        _commit_file(root, env, v2, "change foo")
+        _commit_file(root, env, "def pre():\n    return 1\n\n\n" + v2, "prepend pre")
+        # 未提交改动再往前插一段：工作树的行号与两个提交都对不上
+        wip = "def wip():\n    return 2\n\n\n" + (root / "mod.py").read_text(encoding="utf-8")
+        (root / "mod.py").write_text(wip, encoding="utf-8")
+
+        assert self._changed(env, "--commit", "HEAD~1") == [("foo", "modified")]
+        assert self._changed(env, "--commit", "HEAD") == [("pre", "added")]
+
+    def test_deleted_lines_are_matched_against_the_parent_revision(self, repo):
+        root, env = repo
+        old = ("def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n\n\n"
+               "def gamma():\n    x = 1\n    y = 2\n    return x\n\n\ndef delta():\n    return 4\n")
+        # alpha 前插 10 行把后文整体下推：删除行若按新版本行号去对，会落进 alpha、漏掉 gamma 与 beta
+        new = ("def alpha():\n" + "".join(f"    v{i} = {i}\n" for i in range(10)) + "    return 1\n\n\n"
+               "def gamma():\n    x = 1\n    return x\n\n\ndef delta():\n    return 4\n\n\n"
+               "def epsilon():\n    return 5\n")
+        _commit_file(root, env, old, "old")
+        _commit_file(root, env, new, "new")
+
+        assert self._changed(env, "--commit", "HEAD") == [
+            ("alpha", "modified"), ("gamma", "modified"), ("epsilon", "added"), ("beta", "deleted"),
+        ]
+
+    def test_renamed_file_reads_its_old_side_under_the_old_path(self, repo):
+        root, env = repo
+        body = "def keep():\n    a = 1\n    b = 2\n    return a\n\n\ndef other():\n    return 3\n"
+        _commit_file(root, env, body, "multi-line keep")
+        _git(root, env, "mv", "mod.py", "lib.py")
+        (root / "lib.py").write_text(body.replace("    b = 2\n", ""), encoding="utf-8")
+        _git(root, env, "add", "lib.py")
+        _git(root, env, "commit", "-q", "-m", "rename and trim keep")
+
+        assert self._changed(env, "--commit", "HEAD") == [("keep", "modified")]
+
     def test_unknown_base_fails_without_recording_query(self, repo):
         root, env = repo
         res = CliRunner().invoke(kg, ["impact", "--base", "nonexistent_rev_xyz", "-j"], env=env)

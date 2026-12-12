@@ -23,24 +23,23 @@ class ImpactAnalyzer:
         self.repo_path = repo_path
         self.max_depth = max_depth
         self._diff = GitDiffParser(repo_path)
-        self._extractor = ChangedSymbolExtractor(repo_path)
+        self._extractor = ChangedSymbolExtractor(self._diff)
         self._risk = RiskAssessor()
 
     def analyze_commit(self, commit: str = "HEAD") -> ImpactResult:
-        files = self._diff.for_commit(commit)
-        symbols = self._extractor.extract(files)
-        commit_hash = self._diff.current_commit() if commit == "HEAD" else commit[:7]
-        return self._build_result(commit_hash, symbols, files)
+        label = self._diff.current_commit() if commit == "HEAD" else commit[:7]
+        return self._analyze(label, *self._diff.commit_range(commit))
 
     def analyze_branch(self, base: str) -> ImpactResult:
         """Analyze ``base...HEAD`` — everything HEAD adds since its merge-base with ``base``."""
-        files = self._diff.branch_diff(base)
-        symbols = self._extractor.extract(files)
-        return self._build_result(f"{base}...HEAD", symbols, files)
+        return self._analyze(f"{base}...HEAD", *self._diff.branch_range(base))
+
+    def _analyze(self, label: str, old_rev: str, new_rev: str) -> ImpactResult:
+        files = self._diff.diff(old_rev, new_rev)
+        return self._build_result(label, self._extractor.extract(files, old_rev, new_rev), files)
 
     def _build_result(
-        self, commit: str, symbols: list[ChangedSymbol],
-        files: list[ChangedFile] | None = None,
+        self, commit: str, symbols: list[ChangedSymbol], files: list[ChangedFile],
     ) -> ImpactResult:
         direct, indirect, chains, boundary_count = self._find_callers(symbols)
 
@@ -53,7 +52,7 @@ class ImpactAnalyzer:
         tests = [c.file for c in direct + indirect if is_test_file(c.file)]
         result = ImpactResult(
             commit=commit, changed_symbols=symbols,
-            changed_files=files or [],
+            changed_files=files,
             direct_callers=direct, indirect_callers=indirect,
             affected_modules=sorted(set(modules)),
             affected_tests=sorted(set(tests)),

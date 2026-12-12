@@ -1,4 +1,7 @@
 """Tests for matrixone_graph.impact — data models, diff parser, risk assessment."""
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from matrixone_graph.impact import (
@@ -103,27 +106,53 @@ new file mode 100644
         assert len(files) == 1
         assert files[0].change_type == ChangeType.ADDED
 
+    def test_old_path_follows_renames(self):
+        diff = """diff --git a/old.py b/new.py
+similarity index 90%
+rename from old.py
+rename to new.py
+@@ -3 +2,0 @@
+diff --git a/same.py b/same.py
+@@ -1 +1 @@
+"""
+        renamed, same = GitDiffParser()._parse(diff)
+        assert (renamed.path, renamed.old_path, renamed.deleted_lines) == ("new.py", "old.py", [(3, 3)])
+        assert (same.path, same.old_path) == ("same.py", "same.py")
+
+
+def _commit_all(repo: str) -> None:
+    for args in (["add", "-A"], ["commit", "-q", "-m", "init"]):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+
+class TestGitBlobs:
+    def test_one_batch_reads_blobs_and_marks_missing_and_non_blob_specs(self, temp_repo):
+        (Path(temp_repo) / "a b.py").write_text("x = 1\n", encoding="utf-8")
+        _commit_all(temp_repo)
+        specs = [("HEAD", "a b.py"), ("HEAD", "no such.py"), ("HEAD", "src"), ("HEAD", "test.txt")]
+        assert GitDiffParser(Path(temp_repo)).blobs(specs) == [b"x = 1\n", None, None, b"hello world"]
+
 
 # ── ChangedSymbolExtractor ────────────────────────────
 
 class TestChangedSymbolExtractor:
     def test_deleted_file(self, tmp_path):
-        ext = ChangedSymbolExtractor(repo_path=tmp_path)
+        ext = ChangedSymbolExtractor(GitDiffParser(tmp_path))
         cf = ChangedFile(path="gone.py", change_type=ChangeType.DELETED)
-        symbols = ext.extract([cf])
+        symbols = ext.extract([cf], "HEAD~1", "HEAD")
         assert len(symbols) == 1
         assert symbols[0].change_type == ChangeType.DELETED
         assert "gone" in symbols[0].name
 
-    def test_missing_file_returns_empty(self, tmp_path):
-        ext = ChangedSymbolExtractor(repo_path=tmp_path)
+    def test_missing_file_returns_empty(self, temp_repo):
+        _commit_all(temp_repo)
+        ext = ChangedSymbolExtractor(GitDiffParser(Path(temp_repo)))
         cf = ChangedFile(path="noexist.py", change_type=ChangeType.MODIFIED, added_lines=[(1, 1)])
-        symbols = ext.extract([cf])
-        assert symbols == []
+        assert ext.extract([cf], "HEAD", "HEAD") == []
 
     def test_empty_input(self, tmp_path):
-        ext = ChangedSymbolExtractor(repo_path=tmp_path)
-        assert ext.extract([]) == []
+        ext = ChangedSymbolExtractor(GitDiffParser(tmp_path))
+        assert ext.extract([], "HEAD~1", "HEAD") == []
 
 
 # ── RiskAssessor ──────────────────────────────────────

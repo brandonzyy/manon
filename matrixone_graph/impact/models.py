@@ -14,10 +14,16 @@ class ChangeType(Enum):
 
 @dataclass
 class ChangedFile:
+    """``added_lines`` are numbered in the new revision, ``deleted_lines`` in the old one."""
     path: str
     change_type: ChangeType
     added_lines: list[tuple[int, int]] = field(default_factory=list)
     deleted_lines: list[tuple[int, int]] = field(default_factory=list)
+    old_path: str = ""  # path in the old revision; differs from ``path`` only for renames
+
+    def __post_init__(self) -> None:
+        if not self.old_path:
+            self.old_path = self.path
 
 
 @dataclass
