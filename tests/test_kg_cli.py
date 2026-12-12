@@ -484,16 +484,33 @@ class TestKgImpactCommand:
 
     def test_user_diff_config_cannot_change_what_is_parsed(self, repo):
         root, env = repo
+        one, two = "def one():\n    x = 1\n    return x\n", "def two():\n    x = 1\n    return x\n"
+        renamed = {f"r{i}.py": f"def {fn}():\n    a = 1\n    b = 2\n    c = 3\n    return a\n"
+                   for i, fn in ((1, "first"), (2, "second"))}
+        for name, text in {"swap.py": f"{one}\n\n{two}", **renamed}.items():
+            (root / name).write_text(text, encoding="utf-8")
+            _git(root, env, "add", name)
+        _git(root, env, "commit", "-q", "-m", "swap and rename sources")
         # 每项都改 git diff 的输出：去掉 a/ b/ 前缀、上色、改走外部 diff 程序、textconv 删前 4 行
-        # 让行号整体上移、相距 10 行内的 hunk 合并（会把夹在中间的 bar 圈进来）
+        # 让行号整体上移、相距 10 行内的 hunk 合并（会把夹在中间的 bar 圈进来）、patience 把互换的
+        # 同体函数判成整块搬移（只剩 one）、改名检测上限 1 让两处带改动的改名退化成删除加新增
         for key, value in [("diff.noprefix", "true"), ("color.diff", "always"), ("diff.external", "true"),
-                           ("diff.shift.textconv", "sed 1,4d"), ("diff.interHunkContext", "10")]:
+                           ("diff.shift.textconv", "sed 1,4d"), ("diff.interHunkContext", "10"),
+                           ("diff.algorithm", "patience"), ("diff.renameLimit", "1")]:
             _git(root, env, "config", key, value)
         (root / ".gitattributes").write_text("*.py diff=shift\n", encoding="utf-8")
+        (root / "swap.py").write_text(f"{two}\n\n{one}", encoding="utf-8")
+        for i, (old_name, text) in enumerate(renamed.items(), 1):
+            _git(root, env, "mv", old_name, f"s{i}.py")
+            (root / f"s{i}.py").write_text(text.replace("b = 2", "b = 20"), encoding="utf-8")
+        _git(root, env, "add", "-A", "--", "swap.py", "s1.py", "s2.py")
         v2 = _IMPACT_MOD_V1.replace("helper() + 1", "helper() + 2").replace("    return bar()", "    return bar() + 0")
-        _commit_file(root, env, v2, "change foo and baz")
+        _commit_file(root, env, v2, "change foo and baz, swap, rename")
 
-        assert self._changed(env, "--commit", "HEAD") == [("foo", "modified"), ("baz", "modified")]
+        assert self._changed(env, "--commit", "HEAD") == [
+            ("foo", "modified"), ("baz", "modified"), ("first", "modified"), ("second", "modified"),
+            ("two", "modified"), ("one", "modified"),
+        ]
 
     def test_non_utf8_source_is_analyzed_without_crashing(self, repo):
         root, env = repo
