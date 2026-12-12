@@ -232,18 +232,6 @@ class TestImpactAnalyzerHelpers:
         assert ImpactAnalyzer._file_to_module("simple.py") == "simple"
         assert ImpactAnalyzer._file_to_module("not_python.js") == ""
 
-    def test_find_entity_ids(self, tmp_path):
-        g = self._make_graph()
-        analyzer = ImpactAnalyzer(g, tmp_path, max_depth=2)
-        ids = analyzer._find_entity_ids("foo")
-        assert "mod.foo" in ids
-
-    def test_find_entity_ids_not_found(self, tmp_path):
-        g = self._make_graph()
-        analyzer = ImpactAnalyzer(g, tmp_path, max_depth=2)
-        ids = analyzer._find_entity_ids("nonexistent")
-        assert ids == []
-
     def test_affected_modules(self, tmp_path):
         g = self._make_graph()
         analyzer = ImpactAnalyzer(g, tmp_path, max_depth=2)
@@ -252,6 +240,40 @@ class TestImpactAnalyzerHelpers:
         modules = analyzer._affected_modules(syms, callers, [])
         assert "mod" in modules
         assert "util" in modules
+
+
+class TestFindCallers:
+    """_find_callers: 多变更符号按层同步遍历，调用方取最小深度、顺序可复现。"""
+
+    def test_caller_of_any_changed_symbol_is_direct_regardless_of_symbol_order(self, tmp_path):
+        # A ← M ← X，且 X 直接调用 B：X 是 B 的直接调用方，不能因先走 A 而记成间接
+        g = CodeGraph()
+        for name in ("A", "B", "M", "X"):
+            g.add_entity(Entity(id=f"mod.{name}", kind="function", name=name, file_path="mod.py"))
+        g.add_relation(Relation(src_id="mod.M", tgt_id="mod.A", kind="calls"))
+        g.add_relation(Relation(src_id="mod.X", tgt_id="mod.M", kind="calls"))
+        g.add_relation(Relation(src_id="mod.X", tgt_id="mod.B", kind="calls"))
+        analyzer = ImpactAnalyzer(g, tmp_path, max_depth=2)
+        syms = [ChangedSymbol(name=n, file="mod.py", change_type=ChangeType.MODIFIED) for n in ("A", "B")]
+
+        direct, indirect, chains, boundary = analyzer._find_callers(syms)
+
+        assert [c.name for c in direct] == ["M", "X"]
+        assert indirect == [] and chains == [] and boundary == 0
+
+    def test_callers_are_ordered_by_entity_id(self, tmp_path):
+        g = CodeGraph()
+        g.add_entity(Entity(id="mod.target", kind="function", name="target", file_path="mod.py"))
+        names = [f"c{i}" for i in range(8)]
+        for name in reversed(names):
+            g.add_entity(Entity(id=f"mod.{name}", kind="function", name=name, file_path="mod.py"))
+            g.add_relation(Relation(src_id=f"mod.{name}", tgt_id="mod.target", kind="calls"))
+        analyzer = ImpactAnalyzer(g, tmp_path, max_depth=1)
+        sym = ChangedSymbol(name="target", file="mod.py", change_type=ChangeType.MODIFIED)
+
+        direct, _, _, _ = analyzer._find_callers([sym])
+
+        assert [c.name for c in direct] == names
 
 
 class TestLazyImportCallers:

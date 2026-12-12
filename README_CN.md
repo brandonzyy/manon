@@ -22,6 +22,7 @@ Manon 用 tree-sitter 把仓库解析成实体/关系图，**存在项目自己�
 ~/manon/manon-kg query "折扣逻辑在哪" -j                     # 语义搜索
 ~/manon/manon-kg graph discountFor --direction callers      # 调用关系遍历
 ~/manon/manon-kg impact --commit HEAD                       # commit 影响传播
+~/manon/manon-kg impact --base origin/master                # PR 区间（base...HEAD）影响传播
 ~/manon/manon-kg deep-query "改了 applyDiscount 会破坏什么？" --max-rounds 2  # LLM 多轮问答
 ~/manon/manon-kg health                                     # 8 维健康度评分
 ```

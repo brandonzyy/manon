@@ -23,6 +23,7 @@ about the code:
 ~/manon/manon-kg query "where is the discount logic" -j      # semantic search
 ~/manon/manon-kg graph discountFor --direction callers       # call relationships
 ~/manon/manon-kg impact --commit HEAD                        # commit blast radius
+~/manon/manon-kg impact --base origin/master                 # PR range (base...HEAD) blast radius
 ~/manon/manon-kg deep-query "what breaks if I change applyDiscount?"  # LLM-guided multi-hop Q&A
 ~/manon/manon-kg health                                      # 8-dimension code health score
 ```

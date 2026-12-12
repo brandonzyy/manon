@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..source_paths import is_test_file
-from ..store import CodeGraph
+from ..store import CodeGraph, Entity
 
 from .models import ChangedSymbol, ChangedFile, Caller, ImpactResult
 from .parsing import GitDiffParser, ChangedSymbolExtractor
@@ -23,28 +23,23 @@ class ImpactAnalyzer:
         self.repo_path = repo_path
         self.max_depth = max_depth
         self._diff = GitDiffParser(repo_path)
-        self._extractor = ChangedSymbolExtractor(repo_path)
+        self._extractor = ChangedSymbolExtractor(self._diff)
         self._risk = RiskAssessor()
 
     def analyze_commit(self, commit: str = "HEAD") -> ImpactResult:
-        files = self._diff.for_commit(commit)
-        symbols = self._extractor.extract(files)
-        commit_hash = self._diff.current_commit() if commit == "HEAD" else commit[:7]
-        return self._build_result(commit_hash, symbols, files)
+        label = self._diff.current_commit() if commit == "HEAD" else commit[:7]
+        return self._analyze(label, *self._diff.commit_range(commit))
 
-    def analyze_staged(self) -> ImpactResult:
-        files = self._diff.staged()
-        symbols = self._extractor.extract(files)
-        return self._build_result("staged", symbols, files)
+    def analyze_branch(self, base: str) -> ImpactResult:
+        """Analyze ``base...HEAD`` — everything HEAD adds since its merge-base with ``base``."""
+        return self._analyze(f"{base}...HEAD", *self._diff.branch_range(base))
 
-    def analyze_branch(self, base: str, head: str = "HEAD") -> ImpactResult:
-        files = self._diff.branch_diff(base, head)
-        symbols = self._extractor.extract(files)
-        return self._build_result(f"{base}..{head}", symbols, files)
+    def _analyze(self, label: str, old_rev: str, new_rev: str) -> ImpactResult:
+        files = self._diff.diff(old_rev, new_rev)
+        return self._build_result(label, self._extractor.extract(files), files)
 
     def _build_result(
-        self, commit: str, symbols: list[ChangedSymbol],
-        files: list[ChangedFile] | None = None,
+        self, commit: str, symbols: list[ChangedSymbol], files: list[ChangedFile],
     ) -> ImpactResult:
         direct, indirect, chains, boundary_count = self._find_callers(symbols)
 
@@ -57,7 +52,7 @@ class ImpactAnalyzer:
         tests = [c.file for c in direct + indirect if is_test_file(c.file)]
         result = ImpactResult(
             commit=commit, changed_symbols=symbols,
-            changed_files=files or [],
+            changed_files=files,
             direct_callers=direct, indirect_callers=indirect,
             affected_modules=sorted(set(modules)),
             affected_tests=sorted(set(tests)),
@@ -67,99 +62,83 @@ class ImpactAnalyzer:
         result.risk = self._risk.assess(result)
         return result
 
-    def _collect_direct_callers(self, eid: str, seen: set[str]) -> list[Caller]:
-        """Collect direct (depth=1) callers of an entity from the graph."""
-        result = []
-        for neighbor_ent, rels in self.graph.neighbors(eid, depth=1):
-            if not any(r.type == "calls" for r in rels):
-                continue
-            key = f"{neighbor_ent.file_path}:{neighbor_ent.name}"
-            if key in seen:
-                continue
-            seen.add(key)
-            result.append(Caller(name=neighbor_ent.name, file=neighbor_ent.file_path,
-                                 line=neighbor_ent.line_start, depth=1))
-        return result
-
-    def _collect_indirect_callers(
-        self, eid: str, sym_name: str, seen: set[str],
-    ) -> tuple[list[Caller], list[str], int]:
-        """Collect indirect (depth>1) callers of an entity. Returns (callers, chains, boundary_count)."""
-        indirect, chains = [], []
-        boundary_count = 0
-        for neighbor_ent, rels in self.graph.neighbors(eid, depth=self.max_depth):
-            if not any(r.type == "calls" for r in rels):
-                continue
-            key = f"{neighbor_ent.file_path}:{neighbor_ent.name}"
-            if key in seen:
-                continue
-            seen.add(key)
-            depth = len(rels)
-            if depth == 1:
-                continue
-            indirect.append(Caller(name=neighbor_ent.name, file=neighbor_ent.file_path,
-                                   line=neighbor_ent.line_start, depth=depth))
-            if depth == self.max_depth:
-                boundary_count += 1
-            chain_parts = [sym_name] + [r.source_name for r in rels if r.source_name]
-            chains.append(" → ".join(chain_parts))
-        return indirect, chains, boundary_count
+    def _callers_via(self, eid: str, kind: str) -> list[Entity]:
+        """Entities with a ``kind`` edge pointing at ``eid`` (one hop, incoming only), sorted by id
+        so the report and the truncated chain list are reproducible across runs."""
+        return sorted(
+            (ent for ent, rels in self.graph.neighbors(eid, depth=1, direction="callers")
+             if any(r.kind == kind and r.tgt_id == eid for r in rels)),
+            key=lambda ent: ent.id,
+        )
 
     def _find_callers(
         self, symbols: list[ChangedSymbol],
     ) -> tuple[list[Caller], list[Caller], list[str], int]:
-        """Find callers by traversing CodeGraph predecessors (CALLS edges)."""
+        """Breadth-first walk over incoming CALLS edges, up to ``max_depth`` hops.
+
+        Changed symbols resolve to graph entities by name *and* file, so same-named
+        symbols elsewhere (``main``, ``__init__`` …) do not contribute callers.
+        Every changed entity is walked one level at a time in lockstep, so each caller
+        is listed once at its shallowest depth from any changed symbol.
+        Returns (direct, indirect, chains, boundary_count); chains run changed symbol → … → caller.
+        """
         direct: list[Caller] = []
         indirect: list[Caller] = []
         chains: list[str] = []
         seen: set[str] = set()
         boundary_count = 0
 
-        for sym in symbols:
-            for eid in self._find_entity_ids(sym.name):
-                direct.extend(self._collect_direct_callers(eid, seen))
-                if self.max_depth > 1:
-                    ind, ch, bc = self._collect_indirect_callers(eid, sym.name, seen)
-                    indirect.extend(ind)
-                    chains.extend(ch)
-                    boundary_count += bc
+        # One walk per changed entity: (visited ids, frontier of (entity id, chain so far)).
+        walks: list[tuple[set[str], list[tuple[str, list[str]]]]] = [
+            ({eid}, [(eid, [sym.name])])
+            for sym in symbols
+            for eid in self.graph.find_entity_ids(sym.name, sym.file)
+        ]
+        for depth in range(1, self.max_depth + 1):
+            for visited, frontier in walks:
+                next_frontier: list[tuple[str, list[str]]] = []
+                for nid, path in frontier:
+                    for ent in self._callers_via(nid, "calls"):
+                        if ent.id in visited:
+                            continue
+                        visited.add(ent.id)
+                        chain = path + [ent.name]
+                        next_frontier.append((ent.id, chain))
+                        key = f"{ent.file_path}:{ent.name}"
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        caller = Caller(name=ent.name, file=ent.file_path,
+                                        line=ent.line_start, depth=depth)
+                        if depth == 1:
+                            direct.append(caller)
+                            continue
+                        indirect.append(caller)
+                        chains.append(" → ".join(chain))
+                        if depth == self.max_depth:
+                            boundary_count += 1
+                frontier[:] = next_frontier
 
         return direct, indirect, chains[:10], boundary_count
 
     def _find_lazy_import_callers(
         self, symbols: list[ChangedSymbol], seen: set[str],
     ) -> list[Caller]:
-        """Find callers via lazy imports (function-body imports).
+        """Find importers of the changed symbols (incoming IMPORTS edges).
 
-        Scans for IMPORTS edges where the target is one of the changed symbols.
         These represent dynamic imports that may not show up in static call graphs.
         """
         lazy: list[Caller] = []
         for sym in symbols:
-            for eid in self._find_entity_ids(sym.name):
-                # Find entities that import this symbol
-                for neighbor_ent, rels in self.graph.neighbors(eid, depth=1):
-                    if not any(r.type == "imports" for r in rels):
-                        continue
-                    key = f"{neighbor_ent.file_path}:{neighbor_ent.name}"
+            for eid in self.graph.find_entity_ids(sym.name, sym.file):
+                for ent in self._callers_via(eid, "imports"):
+                    key = f"{ent.file_path}:{ent.name}"
                     if key in seen:
                         continue
                     seen.add(key)
-                    lazy.append(Caller(
-                        name=neighbor_ent.name,
-                        file=neighbor_ent.file_path,
-                        line=neighbor_ent.line_start,
-                        depth=1,
-                    ))
+                    lazy.append(Caller(name=ent.name, file=ent.file_path,
+                                       line=ent.line_start, depth=1))
         return lazy
-
-    def _find_entity_ids(self, symbol_name: str) -> list[str]:
-        """Find entity IDs in the graph that match a symbol name."""
-        results = []
-        for nid, data in self.graph._g.nodes(data=True):
-            if data.get("name") == symbol_name:
-                results.append(nid)
-        return results
 
     def _affected_modules(
         self, symbols: list[ChangedSymbol],
