@@ -424,6 +424,26 @@ class TestKgImpactCommand:
 
         assert self._changed(env, "--commit", "HEAD") == [("keep", "modified")]
 
+    def test_non_ascii_path_keeps_its_own_hunks(self, repo):
+        root, env = repo
+        cn = root / "模块.py"
+        cn_v1 = "def jia():\n    return 1\n\n\ndef yi():\n    return 2\n\n\ndef gong():\n    return 3\n"
+        cn.write_text(cn_v1, encoding="utf-8")
+        _git(root, env, "add", "模块.py")
+        _git(root, env, "commit", "-q", "-m", "add cn module")
+        # 同一提交里 mod.py 改第 6 行、模块.py 改第 10 行：后者的行号不许串进前者
+        (root / "mod.py").write_text(_IMPACT_MOD_V1.replace("helper() + 1", "helper() + 2"), encoding="utf-8")
+        cn.write_text(cn_v1.replace("return 3", "return 30"), encoding="utf-8")
+        _git(root, env, "add", "mod.py", "模块.py")
+        _git(root, env, "commit", "-q", "-m", "change both")
+
+        res = CliRunner().invoke(kg, ["impact", "--commit", "HEAD", "-j"], env=env)
+
+        assert res.exit_code == 0, res.output
+        assert [(s["file"], s["name"]) for s in json.loads(res.output)["changed_symbols"]] == [
+            ("mod.py", "foo"), ("模块.py", "gong"),
+        ]
+
     def test_unknown_base_fails_without_recording_query(self, repo):
         root, env = repo
         res = CliRunner().invoke(kg, ["impact", "--base", "nonexistent_rev_xyz", "-j"], env=env)

@@ -43,7 +43,8 @@ class GitDiffParser:
         return self._git("merge-base", self._rev(base), head).strip(), head
 
     def diff(self, old: str, new: str) -> list[ChangedFile]:
-        return self._parse(self._git("diff", old, new, "--unified=0"))
+        # quotepath off: non-ASCII paths come out verbatim instead of as quoted octal escapes
+        return self._parse(self._git("-c", "core.quotepath=false", "diff", old, new, "--unified=0"))
 
     def blobs(self, specs: list[tuple[str, str]]) -> list[bytes | None]:
         """Content of each ``(rev, path)`` — None where that revision has no such file — read
@@ -78,11 +79,14 @@ class GitDiffParser:
         cur: ChangedFile | None = None
         is_new = is_del = False
         for line in diff.split("\n"):
-            m = _FILE_RE.match(line)
-            if m:
+            if line.startswith("diff --git "):
                 if cur:
                     files.append(cur)
-                cur = ChangedFile(path=m.group(2), change_type=ChangeType.MODIFIED, old_path=m.group(1))
+                # a path git still quotes (control characters, quotes, backslashes) is skipped,
+                # so its hunks cannot fall into the previous file
+                m = _FILE_RE.match(line)
+                cur = (ChangedFile(path=m.group(2), change_type=ChangeType.MODIFIED, old_path=m.group(1))
+                       if m else None)
                 is_new = is_del = False
                 continue
             if cur:

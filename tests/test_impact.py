@@ -106,6 +106,15 @@ new file mode 100644
         assert len(files) == 1
         assert files[0].change_type == ChangeType.ADDED
 
+    def test_quoted_header_does_not_leak_hunks_into_the_previous_file(self):
+        diff = """diff --git a/foo.py b/foo.py
+@@ -1 +1 @@
+diff --git "a/tab\\there.py" "b/tab\\there.py"
+@@ -40,2 +40,3 @@
+"""
+        (foo,) = GitDiffParser()._parse(diff)
+        assert (foo.path, foo.added_lines, foo.deleted_lines) == ("foo.py", [(1, 1)], [(1, 1)])
+
     def test_old_path_follows_renames(self):
         diff = """diff --git a/old.py b/new.py
 similarity index 90%
