@@ -413,7 +413,7 @@ class TestKgImpactCommand:
             ("alpha", "modified"), ("gamma", "modified"), ("epsilon", "added"), ("beta", "deleted"),
         ]
 
-    def test_renamed_file_reads_its_old_side_under_the_old_path(self, repo):
+    def test_renamed_file_matches_deletions_against_its_old_content(self, repo):
         root, env = repo
         body = "def keep():\n    a = 1\n    b = 2\n    return a\n\n\ndef other():\n    return 3\n"
         _commit_file(root, env, body, "multi-line keep")
@@ -443,6 +443,55 @@ class TestKgImpactCommand:
         assert [(s["file"], s["name"]) for s in json.loads(res.output)["changed_symbols"]] == [
             ("mod.py", "foo"), ("模块.py", "gong"),
         ]
+
+    def test_old_side_is_parsed_in_its_own_language(self, repo):
+        root, env = repo
+        body = "def keep():\n    a = 1\n    return a\n"
+        (root / "notes.txt").write_text(body, encoding="utf-8")
+        _git(root, env, "add", "notes.txt")
+        _git(root, env, "commit", "-q", "-m", "notes")
+        _git(root, env, "mv", "notes.txt", "keep.py")
+        (root / "keep.py").write_text(body.replace("a = 1", "a = 2"), encoding="utf-8")
+        _git(root, env, "add", "keep.py")
+        _git(root, env, "commit", "-q", "-m", "promote notes to code")
+
+        # 改名前是纯文本、没有符号：keep 是新出现的代码，不是改动
+        assert self._changed(env, "--commit", "HEAD") == [("keep", "added")]
+
+    def test_unusual_paths_are_analyzed_under_their_real_names(self, repo):
+        root, env = repo
+        # 仓库配置关掉 quotepath：取差得自己钉住转义，否则非 UTF-8 文件名以原始字节输出后解不回来
+        _git(root, env, "config", "core.quotepath", "false")
+        for name, fn in [("tab\there.py", "tabbed"), ('q"uote.py', "quoted"), ("back\\slash.py", "slashed")]:
+            (root / name).write_text(f"def {fn}():\n    return 1\n", encoding="utf-8")
+            _git(root, env, "add", "--", name)
+        # 非 UTF-8 文件名在 macOS 上落不了盘，直接写进对象库与索引
+        oid = subprocess.run([b"git", b"hash-object", b"-w", b"--stdin"], cwd=root, env=env, check=True,
+                             input=b"def legacy():\n    return 1\n", capture_output=True).stdout.decode().strip()
+        subprocess.run([b"git", b"update-index", b"--add", b"--cacheinfo",
+                        f"100644,{oid},".encode() + b"g\xd6\xd0.py"], cwd=root, env=env, check=True)
+        _git(root, env, "commit", "-q", "-m", "unusual names")
+
+        res = CliRunner().invoke(kg, ["impact", "--commit", "HEAD", "-j"], env=env)
+
+        assert res.exit_code == 0, res.output
+        assert [(s["file"], s["name"]) for s in json.loads(res.output)["changed_symbols"]] == [
+            ("back\\slash.py", "slashed"), ("g\\xd6\\xd0.py", "legacy"),
+            ('q"uote.py', "quoted"), ("tab\there.py", "tabbed"),
+        ]
+
+    def test_user_diff_config_cannot_change_what_is_parsed(self, repo):
+        root, env = repo
+        # 每项都改 git diff 的输出：去掉 a/ b/ 前缀、上色、改走外部 diff 程序、textconv 删前 4 行
+        # 让行号整体上移、相距 10 行内的 hunk 合并（会把夹在中间的 bar 圈进来）
+        for key, value in [("diff.noprefix", "true"), ("color.diff", "always"), ("diff.external", "true"),
+                           ("diff.shift.textconv", "sed 1,4d"), ("diff.interHunkContext", "10")]:
+            _git(root, env, "config", key, value)
+        (root / ".gitattributes").write_text("*.py diff=shift\n", encoding="utf-8")
+        v2 = _IMPACT_MOD_V1.replace("helper() + 1", "helper() + 2").replace("    return bar()", "    return bar() + 0")
+        _commit_file(root, env, v2, "change foo and baz")
+
+        assert self._changed(env, "--commit", "HEAD") == [("foo", "modified"), ("baz", "modified")]
 
     def test_non_utf8_source_is_analyzed_without_crashing(self, repo):
         root, env = repo

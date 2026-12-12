@@ -36,7 +36,7 @@ class ImpactAnalyzer:
 
     def _analyze(self, label: str, old_rev: str, new_rev: str) -> ImpactResult:
         files = self._diff.diff(old_rev, new_rev)
-        return self._build_result(label, self._extractor.extract(files, old_rev, new_rev), files)
+        return self._build_result(label, self._extractor.extract(files), files)
 
     def _build_result(
         self, commit: str, symbols: list[ChangedSymbol], files: list[ChangedFile],

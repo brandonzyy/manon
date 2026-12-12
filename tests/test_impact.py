@@ -106,27 +106,43 @@ new file mode 100644
         assert len(files) == 1
         assert files[0].change_type == ChangeType.ADDED
 
-    def test_quoted_header_does_not_leak_hunks_into_the_previous_file(self):
-        diff = """diff --git a/foo.py b/foo.py
+    def test_quoted_headers_are_unquoted_and_keep_their_own_hunks(self):
+        # git C-quotes control characters, quotes, backslashes and (with core.quotepath on)
+        # every non-ASCII byte; a byte run that is not UTF-8 stays visible as \xNN
+        diff = r"""diff --git a/foo.py b/foo.py
 @@ -1 +1 @@
-diff --git "a/tab\\there.py" "b/tab\\there.py"
+diff --git "a/tab\there.py" "b/tab\there.py"
 @@ -40,2 +40,3 @@
+diff --git "a/q\"uo\\te.py" "b/q\"uo\\te.py"
+diff --git "a/\346\226\207.py" "b/\346\226\207.py"
+diff --git "a/g\326\320.py" "b/g\326\320.py"
+diff --git a/x b/y.py b/x b/y.py
 """
-        (foo,) = GitDiffParser()._parse(diff)
-        assert (foo.path, foo.added_lines, foo.deleted_lines) == ("foo.py", [(1, 1)], [(1, 1)])
+        files = GitDiffParser()._parse(diff)
+        assert [f.path for f in files] == [
+            "foo.py", "tab\there.py", 'q"uo\\te.py', "文.py", "g\\xd6\\xd0.py", "x b/y.py",
+        ]
+        assert [(f.added_lines, f.deleted_lines) for f in files[:2]] == [([(1, 1)], [(1, 1)]), ([(40, 42)], [(40, 41)])]
 
-    def test_old_path_follows_renames(self):
-        diff = """diff --git a/old.py b/new.py
+    def test_rename_target_and_blob_ids(self):
+        old, new, added, zero = "1" * 40, "2" * 40, "3" * 40, "0" * 40
+        diff = f"""diff --git a/old.py "b/n\\tew.py"
 similarity index 90%
 rename from old.py
-rename to new.py
+rename to "n\\tew.py"
+index {old}..{new} 100644
 @@ -3 +2,0 @@
 diff --git a/same.py b/same.py
-@@ -1 +1 @@
+new file mode 100644
+index {zero}..{added}
+@@ -0,0 +1 @@
 """
-        renamed, same = GitDiffParser()._parse(diff)
-        assert (renamed.path, renamed.old_path, renamed.deleted_lines) == ("new.py", "old.py", [(3, 3)])
-        assert (same.path, same.old_path) == ("same.py", "same.py")
+        renamed, created = GitDiffParser()._parse(diff)
+        assert (renamed.path, renamed.old_path, renamed.old_blob, renamed.new_blob, renamed.deleted_lines) == (
+            "n\tew.py", "old.py", old, new, [(3, 3)])
+        assert created.old_path == "same.py"
+        assert (created.path, created.change_type, created.old_blob, created.new_blob, created.added_lines) == (
+            "same.py", ChangeType.ADDED, None, added, [(1, 1)])
 
 
 def _commit_all(repo: str) -> None:
@@ -134,12 +150,16 @@ def _commit_all(repo: str) -> None:
         subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
+def _rev(repo: str, spec: str) -> str:
+    return subprocess.run(["git", "rev-parse", spec], cwd=repo, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
 class TestGitBlobs:
-    def test_one_batch_reads_blobs_and_marks_missing_and_non_blob_specs(self, temp_repo):
-        (Path(temp_repo) / "a b.py").write_text("x = 1\n", encoding="utf-8")
+    def test_one_batch_reads_blobs_and_marks_missing_and_non_blob_ids(self, temp_repo):
         _commit_all(temp_repo)
-        specs = [("HEAD", "a b.py"), ("HEAD", "no such.py"), ("HEAD", "src"), ("HEAD", "test.txt")]
-        assert GitDiffParser(Path(temp_repo)).blobs(specs) == [b"x = 1\n", None, None, b"hello world"]
+        oids = [_rev(temp_repo, "HEAD:test.txt"), "f" * 40, _rev(temp_repo, "HEAD:src")]
+        assert GitDiffParser(Path(temp_repo)).blobs(oids) == [b"hello world", None, None]
 
 
 # ── ChangedSymbolExtractor ────────────────────────────
@@ -148,20 +168,21 @@ class TestChangedSymbolExtractor:
     def test_deleted_file(self, tmp_path):
         ext = ChangedSymbolExtractor(GitDiffParser(tmp_path))
         cf = ChangedFile(path="gone.py", change_type=ChangeType.DELETED)
-        symbols = ext.extract([cf], "HEAD~1", "HEAD")
+        symbols = ext.extract([cf])
         assert len(symbols) == 1
         assert symbols[0].change_type == ChangeType.DELETED
         assert "gone" in symbols[0].name
 
-    def test_missing_file_returns_empty(self, temp_repo):
+    def test_missing_blob_returns_empty(self, temp_repo):
         _commit_all(temp_repo)
         ext = ChangedSymbolExtractor(GitDiffParser(Path(temp_repo)))
-        cf = ChangedFile(path="noexist.py", change_type=ChangeType.MODIFIED, added_lines=[(1, 1)])
-        assert ext.extract([cf], "HEAD", "HEAD") == []
+        cf = ChangedFile(path="noexist.py", change_type=ChangeType.MODIFIED, added_lines=[(1, 1)],
+                         old_blob="e" * 40, new_blob="f" * 40)
+        assert ext.extract([cf]) == []
 
     def test_empty_input(self, tmp_path):
         ext = ChangedSymbolExtractor(GitDiffParser(tmp_path))
-        assert ext.extract([], "HEAD~1", "HEAD") == []
+        assert ext.extract([]) == []
 
 
 # ── RiskAssessor ──────────────────────────────────────

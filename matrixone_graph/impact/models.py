@@ -14,12 +14,15 @@ class ChangeType(Enum):
 
 @dataclass
 class ChangedFile:
-    """``added_lines`` are numbered in the new revision, ``deleted_lines`` in the old one."""
+    """``added_lines`` are numbered in ``new_blob``, ``deleted_lines`` in ``old_blob``; a blob id
+    is None on the side where the file does not exist."""
     path: str
     change_type: ChangeType
     added_lines: list[tuple[int, int]] = field(default_factory=list)
     deleted_lines: list[tuple[int, int]] = field(default_factory=list)
-    old_path: str = ""  # path in the old revision; differs from ``path`` only for renames
+    old_blob: str | None = None
+    new_blob: str | None = None
+    old_path: str = ""  # differs from ``path`` only for renames and copies; picks the old side's language
 
     def __post_init__(self) -> None:
         if not self.old_path:

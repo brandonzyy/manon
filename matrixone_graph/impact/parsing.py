@@ -11,8 +11,54 @@ from codeindex.parser import Symbol, parse_file
 
 from .models import ChangedFile, ChangedSymbol, ChangeType
 
-_FILE_RE = re.compile(r"^diff --git a/(.+) b/(.+)$")
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_INDEX_RE = re.compile(r"^index ([0-9a-f]+)\.\.([0-9a-f]+)")
+_C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+# The patch format _parse reads, pinned against user config: path prefixes, colour, external
+# diff drivers, textconv filters and hunk merging all change it. quotepath on C-quotes every
+# path with a byte outside printable ASCII, so paths survive the text decode byte-exact; full
+# blob ids keep the content reads unambiguous.
+_DIFF_ARGS = (
+    "-c", "core.quotepath=true", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+    "--src-prefix=a/", "--dst-prefix=b/", "--full-index", "--unified=0", "--inter-hunk-context=0",
+)
+
+
+def _take_quoted(s: str) -> tuple[str, str]:
+    """Undo git's C-style quoting of the path that opens ``s``; return it and the text after it.
+
+    Bytes that do not form UTF-8 come back as ``\\xNN`` escapes: such names cannot be written
+    to the graph or printed as text, but their changes are still reported.
+    """
+    out, i = bytearray(), 1
+    while s[i] != '"':
+        if s[i] != "\\":
+            out += s[i].encode()
+            i += 1
+        elif s[i + 1] in "0123":
+            out.append(int(s[i + 1:i + 4], 8))
+            i += 4
+        else:
+            out.append(_C_ESCAPES[s[i + 1]])
+            i += 2
+    return out.decode("utf-8", "backslashreplace"), s[i + 1:]
+
+
+def _path(field: str) -> str:
+    """A path as printed after ``rename to`` / ``copy to``: quoted when it needs to be."""
+    return _take_quoted(field)[0] if field.startswith('"') else field
+
+
+def _header_path(rest: str) -> str:
+    """New-side path from the ``<a> <b>`` part of ``diff --git``, or "" when the two sides name
+    different files (renames and copies — their ``rename to`` / ``copy to`` line names it)."""
+    if rest.startswith('"'):
+        a, tail = _take_quoted(rest)
+        b = _take_quoted(tail[1:])[0] if tail.startswith(' "') else ""
+    else:  # unquoted sides that name the same P read "a/P b/P", so split at the middle
+        half = (len(rest) - 1) // 2
+        a, b = rest[:half], rest[half + 1:]
+    return b[2:] if a[:2] == "a/" and b[:2] == "b/" and a[2:] == b[2:] else ""
 
 
 class GitDiffParser:
@@ -45,25 +91,24 @@ class GitDiffParser:
         return self._git("merge-base", self._rev(base), head).strip(), head
 
     def diff(self, old: str, new: str) -> list[ChangedFile]:
-        # quotepath off: non-ASCII paths come out verbatim instead of as quoted octal escapes
-        return self._parse(self._git("-c", "core.quotepath=false", "diff", old, new, "--unified=0"))
+        return self._parse(self._git(*_DIFF_ARGS, old, new))
 
-    def blobs(self, specs: list[tuple[str, str]]) -> list[bytes | None]:
-        """Content of each ``(rev, path)`` — None where that revision has no such file — read
-        through a single ``git cat-file --batch`` so large diffs cost one process, not one per file."""
-        if not specs:
+    def blobs(self, oids: list[str]) -> list[bytes | None]:
+        """Content of each blob id — None where the repository has no such blob — read through a
+        single ``git cat-file --batch`` so large diffs cost one process, not one per file."""
+        if not oids:
             return []
         r = subprocess.run(
             ["git", "-C", str(self.repo_path), "cat-file", "--batch"],
-            input="".join(f"{rev}:{path}\n" for rev, path in specs).encode(),
+            input="".join(f"{oid}\n" for oid in oids).encode(),
             capture_output=True, timeout=60,
         )
         if r.returncode != 0:
             raise RuntimeError(f"git cat-file --batch: {r.stderr.decode(errors='replace').strip()}")
         out, pos, contents = r.stdout, 0, []
-        for _ in specs:
+        for _ in oids:
             eol = out.index(b"\n", pos)
-            header = out[pos:eol].split()  # "<oid> <type> <size>", or "<spec> missing|ambiguous"
+            header = out[pos:eol].split()  # "<oid> <type> <size>", or "<oid> missing"
             pos = eol + 1
             if len(header) == 3 and header[2].isdigit():
                 end = pos + int(header[2])
@@ -79,37 +124,29 @@ class GitDiffParser:
     def _parse(self, diff: str) -> list[ChangedFile]:
         files: list[ChangedFile] = []
         cur: ChangedFile | None = None
-        is_new = is_del = False
         for line in diff.split("\n"):
             if line.startswith("diff --git "):
-                if cur:
-                    files.append(cur)
-                # a path git still quotes (control characters, quotes, backslashes) is skipped,
-                # so its hunks cannot fall into the previous file
-                m = _FILE_RE.match(line)
-                cur = (ChangedFile(path=m.group(2), change_type=ChangeType.MODIFIED, old_path=m.group(1))
-                       if m else None)
-                is_new = is_del = False
+                cur = ChangedFile(path=_header_path(line[len("diff --git "):]), change_type=ChangeType.MODIFIED)
+                files.append(cur)
+            elif cur is None:
                 continue
-            if cur:
-                if line.startswith("new file"):
-                    is_new = True
-                    cur.change_type = ChangeType.ADDED
-                    continue
-                if line.startswith("deleted file"):
-                    is_del = True
-                    cur.change_type = ChangeType.DELETED
-                    continue
-            hm = _HUNK_RE.match(line)
-            if hm and cur:
+            elif line.startswith("new file mode"):
+                cur.change_type = ChangeType.ADDED
+            elif line.startswith("deleted file mode"):
+                cur.change_type = ChangeType.DELETED
+            elif line.startswith(("rename from ", "copy from ")):
+                cur.old_path = _path(line.split(" ", 2)[2])
+            elif line.startswith(("rename to ", "copy to ")):
+                cur.path = _path(line.split(" ", 2)[2])
+            elif im := _INDEX_RE.match(line):
+                cur.old_blob, cur.new_blob = (oid if oid.strip("0") else None for oid in im.groups())
+            elif hm := _HUNK_RE.match(line):
                 os, oc = int(hm.group(1)), int(hm.group(2) or 1)
                 ns, nc = int(hm.group(3)), int(hm.group(4) or 1)
-                if oc > 0 and not is_new:
+                if oc > 0:
                     cur.deleted_lines.append((os, os + oc - 1))
-                if nc > 0 and not is_del:
+                if nc > 0:
                     cur.added_lines.append((ns, ns + nc - 1))
-        if cur:
-            files.append(cur)
         return files
 
 
@@ -132,19 +169,14 @@ class ChangedSymbolExtractor:
     def __init__(self, git: GitDiffParser) -> None:
         self._git = git
 
-    def extract(self, files: list[ChangedFile], old_rev: str, new_rev: str) -> list[ChangedSymbol]:
-        specs: list[tuple[str, str]] = []
-        for f in files:
-            if f.change_type != ChangeType.DELETED:
-                specs.append((new_rev, f.path))
-            if f.change_type == ChangeType.MODIFIED:
-                specs.append((old_rev, f.old_path))
-        content = dict(zip(specs, self._git.blobs(specs)))
+    def extract(self, files: list[ChangedFile]) -> list[ChangedSymbol]:
+        wanted = {f.new_blob for f in files} | {
+            f.old_blob for f in files if f.change_type == ChangeType.MODIFIED}
+        oids = sorted(oid for oid in wanted if oid)
+        content = dict(zip(oids, self._git.blobs(oids)))
         symbols: list[ChangedSymbol] = []
         for f in files:
-            symbols.extend(self._from_file(
-                f, content.get((new_rev, f.path)), content.get((old_rev, f.old_path)),
-            ))
+            symbols.extend(self._from_file(f, content.get(f.new_blob), content.get(f.old_blob)))
         return symbols
 
     @staticmethod
@@ -152,10 +184,10 @@ class ChangedSymbolExtractor:
         if data is None:
             return None
         with tempfile.TemporaryDirectory() as tmp:
-            # parse_file picks the language from the file name, so keep it
-            fp = Path(tmp) / PurePosixPath(path).name
-            fp.write_bytes(data)
+            # parse_file picks the language from the suffix alone
+            fp = Path(tmp) / f"blob{PurePosixPath(path).suffix}"
             try:
+                fp.write_bytes(data)
                 pr = parse_file(fp)
             except Exception:
                 return None
