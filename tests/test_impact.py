@@ -155,6 +155,19 @@ def _rev(repo: str, spec: str) -> str:
                           capture_output=True, text=True).stdout.strip()
 
 
+class TestGitDiffFromSubdirectory:
+    def test_paths_stay_repo_relative_under_diff_relative(self, temp_repo):
+        _commit_all(temp_repo)
+        root = Path(temp_repo)
+        (root / "test.txt").write_text("changed", encoding="utf-8")
+        (root / "src" / "components" / "index.ts").write_text("export const x = 2;", encoding="utf-8")
+        _commit_all(temp_repo)
+        subprocess.run(["git", "config", "diff.relative", "true"], cwd=temp_repo, check=True)
+        # 在子目录取差：diff.relative 会剥掉目录前缀并丢掉目录外的文件
+        git = GitDiffParser(root / "src")
+        assert [f.path for f in git.diff(*git.commit_range("HEAD"))] == ["src/components/index.ts", "test.txt"]
+
+
 class TestGitBlobs:
     def test_one_batch_reads_blobs_and_marks_missing_and_non_blob_ids(self, temp_repo):
         _commit_all(temp_repo)
