@@ -15,14 +15,17 @@ _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _INDEX_RE = re.compile(r"^index ([0-9a-f]+)\.\.([0-9a-f]+)")
 _C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 # The patch format _parse reads, pinned against user config: path prefixes, colour, external
-# diff drivers, textconv filters, hunk merging, the diff algorithm and rename detection (on,
-# with git's default candidate limit of 1000 so huge ranges cannot stall) all change it.
+# diff drivers, textconv filters, hunk merging, the diff algorithm, rename detection (on, with
+# git's default candidate limit of 1000 so huge ranges cannot stall), file order and how
+# submodule changes are shown all change it.
 # quotepath on C-quotes every path with a byte outside printable ASCII, so paths survive the
 # text decode byte-exact; full blob ids keep the content reads unambiguous.
 _DIFF_ARGS = (
-    "-c", "core.quotepath=true", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-    "--diff-algorithm=myers", "-M", "-l1000",
-    "--src-prefix=a/", "--dst-prefix=b/", "--full-index", "--unified=0", "--inter-hunk-context=0",
+    "-c", "core.quotepath=true", "diff",
+    "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+    "--diff-algorithm=myers", "-M", "-l1000", "-O/dev/null",
+    "--submodule=short", "--ignore-submodules=none",
+    "--full-index", "--unified=0", "--inter-hunk-context=0",
 )
 
 

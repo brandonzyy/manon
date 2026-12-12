@@ -493,10 +493,13 @@ class TestKgImpactCommand:
         _git(root, env, "commit", "-q", "-m", "swap and rename sources")
         # 每项都改 git diff 的输出：去掉 a/ b/ 前缀、上色、改走外部 diff 程序、textconv 删前 4 行
         # 让行号整体上移、相距 10 行内的 hunk 合并（会把夹在中间的 bar 圈进来）、patience 把互换的
-        # 同体函数判成整块搬移（只剩 one）、改名检测上限 1 让两处带改动的改名退化成删除加新增
+        # 同体函数判成整块搬移（只剩 one）、改名检测上限 1 让两处带改动的改名退化成删除加新增、
+        # orderFile 打乱文件输出顺序
+        (root / "order.txt").write_text("swap.py\ns2.py\n", encoding="utf-8")
         for key, value in [("diff.noprefix", "true"), ("color.diff", "always"), ("diff.external", "true"),
                            ("diff.shift.textconv", "sed 1,4d"), ("diff.interHunkContext", "10"),
-                           ("diff.algorithm", "patience"), ("diff.renameLimit", "1")]:
+                           ("diff.algorithm", "patience"), ("diff.renameLimit", "1"),
+                           ("diff.orderFile", str(root / "order.txt"))]:
             _git(root, env, "config", key, value)
         (root / ".gitattributes").write_text("*.py diff=shift\n", encoding="utf-8")
         (root / "swap.py").write_text(f"{two}\n\n{one}", encoding="utf-8")
@@ -511,6 +514,30 @@ class TestKgImpactCommand:
             ("foo", "modified"), ("baz", "modified"), ("first", "modified"), ("second", "modified"),
             ("two", "modified"), ("one", "modified"),
         ]
+
+    def test_submodule_change_is_listed_as_the_submodule_itself(self, repo, tmp_path):
+        root, env = repo
+        sub = tmp_path / "sub"
+        sub.mkdir()
+        _git(sub, env, "init", "-q")
+        (sub / "s.py").write_text("def s():\n    return 1\n", encoding="utf-8")
+        _git(sub, env, "add", "s.py")
+        _git(sub, env, "commit", "-q", "-m", "s1")
+        _git(root, env, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
+        _git(root, env, "commit", "-q", "-m", "add sub")
+        (root / "sub" / "s.py").write_text("def s():\n    return 2\n", encoding="utf-8")
+        _git(root / "sub", env, "commit", "-q", "-am", "s2")
+        _git(root, env, "add", "sub")
+        _git(root, env, "commit", "-q", "-m", "bump sub")
+        # diff=diff 会把子模块内部文件当成本仓文件列出，ignoreSubmodules=all 会让这次变更整个消失
+        for key, value in [("diff.submodule", "diff"), ("diff.ignoreSubmodules", "all")]:
+            _git(root, env, "config", key, value)
+
+        res = CliRunner().invoke(kg, ["impact", "--commit", "HEAD", "-j"], env=env)
+
+        assert res.exit_code == 0, res.output
+        data = json.loads(res.output)
+        assert ([f["path"] for f in data["changed_files"]], data["changed_symbols"]) == (["sub"], [])
 
     def test_non_utf8_source_is_analyzed_without_crashing(self, repo):
         root, env = repo
