@@ -15,11 +15,11 @@ _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _INDEX_RE = re.compile(r"^index ([0-9a-f]+)\.\.([0-9a-f]+)")
 _C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 # The patch format _parse reads, pinned against user config: path prefixes, colour, external
-# diff drivers, textconv filters and hunk merging all change it. quotepath on C-quotes every
-# path with a byte outside printable ASCII, so paths survive the text decode byte-exact; full
-# blob ids keep the content reads unambiguous.
+# diff drivers, textconv filters, hunk merging and rename detection all change it. quotepath
+# on C-quotes every path with a byte outside printable ASCII, so paths survive the text decode
+# byte-exact; full blob ids keep the content reads unambiguous.
 _DIFF_ARGS = (
-    "-c", "core.quotepath=true", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+    "-c", "core.quotepath=true", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M",
     "--src-prefix=a/", "--dst-prefix=b/", "--full-index", "--unified=0", "--inter-hunk-context=0",
 )
 

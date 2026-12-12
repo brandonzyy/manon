@@ -415,6 +415,8 @@ class TestKgImpactCommand:
 
     def test_renamed_file_matches_deletions_against_its_old_content(self, repo):
         root, env = repo
+        # 仓库配置关掉改名检测：取差得自己钉住 -M，否则改名被拆成删除加新增
+        _git(root, env, "config", "diff.renames", "false")
         body = "def keep():\n    a = 1\n    b = 2\n    return a\n\n\ndef other():\n    return 3\n"
         _commit_file(root, env, body, "multi-line keep")
         _git(root, env, "mv", "mod.py", "lib.py")
