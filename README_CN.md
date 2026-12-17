@@ -39,6 +39,8 @@ skills/          — 开发技能：manon
 - **本地优先**：图谱落 `<项目>/.manon/graph/`（JSON 图 + npz 向量）。仅有的网络调用是
   embedding（硅基流动 `BAAI/bge-m3`，key 走 `MANON_EMBEDDING_API_KEY`）与 deep-query 的
   LLM（默认 verispring `deepseek-flash`，key 走 `VERISPRING_API_KEY`），全部带指数退避重试。
+  sync 遇整批 HTTP 400 时逐条重发复核，仍被拒收的条目连同批次、实体/分块 id、文件与服务端响应
+  报错退出，不跳过。
 - **策展层**：配合编码代理维护的 `.project-map.md` 入口表——地图是任务入口缓存，图谱是符号级真源。
 
 ## 安装

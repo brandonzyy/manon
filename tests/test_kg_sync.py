@@ -37,9 +37,8 @@ class StubEmbeddingClient:
         return [(hash((text, i)) % 97) / 97 for i in range(8)]
 
 
-@pytest.fixture()
-def proj(tmp_path, monkeypatch):
-    """一个 2 文件互调的小项目 + cwd 切入 + 注入向量桩与测试 key。"""
+def _write_project(tmp_path: Path, monkeypatch) -> Path:
+    """一个 2 文件互调的小项目 + cwd 切入 + 测试 key。"""
     src = tmp_path / "src"
     src.mkdir()
     (src / "util.py").write_text(
@@ -48,8 +47,47 @@ def proj(tmp_path, monkeypatch):
         "from util import add\n\ndef run(x):\n    return add(x, 1)\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MANON_EMBEDDING_API_KEY", DUMMY_KEY)
-    monkeypatch.setattr("matrixone_graph.embed.EmbeddingClient", StubEmbeddingClient)
     return tmp_path
+
+
+@pytest.fixture()
+def proj(tmp_path, monkeypatch):
+    """小项目 + 注入向量桩。"""
+    monkeypatch.setattr("matrixone_graph.embed.EmbeddingClient", StubEmbeddingClient)
+    return _write_project(tmp_path, monkeypatch)
+
+
+class ScriptedProvider:
+    """脚本化的硅基流动 /embeddings：rejects(texts, call_no) 为真时回 400/20015，否则逐条回首维为文本长度的向量。"""
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+        self.rejects = lambda texts, call_no: False
+
+    def handle(self, request):
+        import httpx
+
+        texts = json.loads(request.content)["input"]
+        self.calls.append(texts)
+        if self.rejects(texts, len(self.calls)):
+            return httpx.Response(400, json={
+                "code": 20015, "message": "The parameter is invalid. Please check again.", "data": None})
+        return httpx.Response(200, json={"data": [
+            {"index": i, "embedding": [float(len(t))] + [0.0] * 7} for i, t in enumerate(texts)]})
+
+
+@pytest.fixture()
+def provider(tmp_path, monkeypatch):
+    """小项目 + 真 EmbeddingClient，只把 httpx 传输层换成 ScriptedProvider。"""
+    import httpx
+
+    scripted = ScriptedProvider()
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient",
+                        lambda **kw: real_client(transport=httpx.MockTransport(scripted.handle), **kw))
+    monkeypatch.setattr("matrixone_graph.embed._PACE_SECONDS", 0)
+    _write_project(tmp_path, monkeypatch)
+    return scripted
 
 
 def _sync(*args: str) -> dict:
@@ -137,6 +175,33 @@ def test_full_rebuild_ignores_hashes(proj):
     summary = _sync("--full")
     assert summary["files_synced"] == 2
     assert (proj / ".manon" / "graph" / "meta.json").exists()
+
+
+def test_sync_survives_intermittent_400_on_valid_batch(provider):
+    """实测：硅基流动对合法批次间歇回 400/20015，同样输入重发即过；不得让整轮 sync 失败。"""
+    provider.rejects = lambda texts, call_no: call_no == 1
+    summary = _sync()
+    assert summary["vectors"] == "embedded"
+
+    kg_dir = Path(".manon") / "graph"
+    ids = json.loads((kg_dir / "vectors.ids.json").read_text(encoding="utf-8"))["entity_ids"]
+    descriptions = {n["id"]: n["description"]
+                    for n in json.loads((kg_dir / "graph.json").read_text(encoding="utf-8"))["nodes"]}
+    import numpy as np
+    vecs = np.load(kg_dir / "vectors.npz")["entity_vecs"]
+    assert sorted(ids) == sorted(descriptions)
+    assert [v[0] for v in vecs] == [float(len(descriptions[i])) for i in ids]
+
+
+def test_sync_names_batch_and_entity_rejected_after_item_recheck(provider):
+    provider.rejects = lambda texts, call_no: any(t.startswith("function: add") for t in texts)
+    result = CliRunner().invoke(kg, ["sync", "-j"])
+
+    assert result.exit_code != 0
+    assert "实体向量化失败：第 1 批" in result.output
+    assert "src.util.add（src/util.py）" in result.output
+    assert '"code":20015' in result.output.replace(" ", "")
+    assert not (Path(".manon") / "graph" / "graph.json").exists()
 
 
 def test_deep_query_requires_llm_key(proj, monkeypatch):

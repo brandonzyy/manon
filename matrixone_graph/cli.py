@@ -128,6 +128,19 @@ def kg():
 _TRANSIENT_STATUS = frozenset({429, 500, 502, 503, 504})
 
 
+async def _embed_or_explain(embedder, kind: str, texts: list[str], labels: list[str]) -> list[list[float]]:
+    """向量化一组输入；被服务端拒收时报出批次与每个被拒条目的标签、长度和服务端响应。"""
+    from matrixone_graph.embed import EmbeddingRejected
+
+    try:
+        return await embedder.embed(texts)
+    except EmbeddingRejected as exc:
+        lines = [f"{kind}向量化失败：{exc}"]
+        lines += [f"  {labels[r.index]}  长度 {len(texts[r.index])}  HTTP {r.status} {r.body}"
+                  for r in exc.rejected]
+        raise click.ClickException("\n".join(lines)) from exc
+
+
 def _with_retry(coro_factory, attempts: int = 4):
     """coro_factory 每次尝试调用时返回新协程（内部自建连接与客户端）。"""
     import asyncio as _asyncio
@@ -449,10 +462,14 @@ def sync(full: bool, json_output: bool):
         embedder = EmbeddingClient(base_url=EMBED_URL, model=EMBED_MODEL, api_key=api_key)
         try:
             if all_entities:
-                ent_vecs = await embedder.embed([e.description for e in all_entities])
+                ent_vecs = await _embed_or_explain(
+                    embedder, "实体", [e.description for e in all_entities],
+                    [f"{e.id}（{e.file_path}）" for e in all_entities])
                 vec_index.add_entity_vectors([e.id for e in all_entities], ent_vecs)
             if new_chunks:
-                chunk_vecs = await embedder.embed([c.content[:1000] for c in new_chunks])
+                chunk_vecs = await _embed_or_explain(
+                    embedder, "分块", [c.content[:1000] for c in new_chunks],
+                    [f"{c.id}（{c.file_path}）" for c in new_chunks])
                 vec_index.add_chunk_vectors([c.id for c in new_chunks], chunk_vecs)
         finally:
             await embedder.close()

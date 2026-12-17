@@ -43,6 +43,9 @@ skills/          — development skill: manon
   `BAAI/bge-m3`, key via `MANON_EMBEDDING_API_KEY`) and, for `deep-query`,
   an OpenAI-compatible LLM (default verispring `deepseek-flash`, key via
   `VERISPRING_API_KEY`). All network calls retry with exponential backoff.
+  When `sync` gets HTTP 400 for a batch, it re-sends the batch item by item;
+  inputs still rejected abort the sync with the batch, entity/chunk id, file
+  and provider response — nothing is skipped.
 - **Curation layer**: pair the graph with a curated `.project-map.md` entry
   table (maintained by your coding agent) — the map is the task-entry cache,
   the graph is the symbol-level source of truth.
