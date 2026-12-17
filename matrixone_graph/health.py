@@ -39,62 +39,6 @@ _BUILTINS = frozenset({
     "bin", "vars", "dir", "staticmethod", "classmethod", "property",
 })
 
-_DEBT_EXCLUDE_PATTERNS = [
-    "**/.git/**",
-    "**/.svn/**",
-    "**/.hg/**",
-    "**/.venv/**",
-    "**/venv/**",
-    "**/__pycache__/**",
-    "**/*.egg-info/**",
-    "**/.tox/**",
-    "**/.nox/**",
-    "**/.mypy_cache/**",
-    "**/.pytest_cache/**",
-    "**/.ruff_cache/**",
-    "**/node_modules/**",
-    "**/.yarn/**",
-    "**/.pnpm-store/**",
-    "**/bower_components/**",
-    "**/dist/**",
-    "**/build/**",
-    "**/out/**",
-    "**/target/**",
-    "**/_build/**",
-    "**/.next/**",
-    "**/.nuxt/**",
-    "**/.output/**",
-    "**/.svelte-kit/**",
-    "**/.turbo/**",
-    "**/.gradle/**",
-    "**/.m2/**",
-    "**/.idea/**",
-    "**/.vscode/**",
-    "**/.vs/**",
-    "**/.eclipse/**",
-    "**/htmlcov/**",
-    "**/.nyc_output/**",
-    "**/coverage/**",
-    "**/.cache/**",
-    "**/.tmp/**",
-    "**/.temp/**",
-    "**/tests/**",
-    "**/test/**",
-    "**/__tests__/**",
-    "**/spec/**",
-    "**/e2e/**",
-    "**/cypress/**",
-    "**/indexes/**",
-    "**/saas_indexes/**",
-    "**/saas_repos/**",
-]
-
-_AUTO_EXCLUDE_PATTERNS = (
-    re.compile(r"^\.(?:venv|virtualenv)(?:[._-].+)+$"),
-    re.compile(r"^(?:venv|virtualenv)(?:[._-].+)+$"),
-)
-
-
 def _entity_module(entity_id: str) -> str:
     """Extract top-level module from entity ID (e.g. 'foo.bar.Baz' -> 'foo')."""
     parts = entity_id.split(".")
@@ -293,16 +237,15 @@ def compute_graph_metrics(graph: "CodeGraph") -> dict[str, Any]:
 
 
 def _load_debt_scan_config(repo_path: Path):
-    """Load a scan config for debt analysis without importing core.ast."""
+    """Load a scan config for debt analysis; shares the index excludes from core.ast."""
     from codeindex.config import Config
+    from core.ast.config import get_always_exclude, get_auto_exclude_patterns
 
     root = repo_path.resolve()
     config = Config.load_with_auto_setup(root)
     excludes = set(config.exclude)
-    excludes.update(_DEBT_EXCLUDE_PATTERNS)
-    for item in root.iterdir():
-        if item.is_dir() and any(pattern.match(item.name.lower()) for pattern in _AUTO_EXCLUDE_PATTERNS):
-            excludes.add(f"**/{item.name}/**")
+    excludes.update(get_always_exclude())
+    excludes.update(get_auto_exclude_patterns(str(root)))
 
     gitignore = root / ".gitignore"
     if gitignore.exists():
