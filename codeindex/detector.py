@@ -5,9 +5,12 @@ from pathlib import Path
 # Universal exclude patterns - always skip these
 UNIVERSAL_EXCLUDES = {
     'node_modules', '.git', '.worktrees', '.codex-worktrees', '__pycache__',
-    '.venv', 'venv',
+    '.venv', 'venv', 'site-packages',
     'dist', 'build', '.next', '.nuxt', 'target', '.gradle',
 }
+
+# 仅凭目录名会误伤的排除按（父目录名, 目录名）判定：Claude Code 的隔离工作树。
+NESTED_EXCLUDES = {('.claude', 'worktrees')}
 
 
 def quick_detect_languages(root: Path, file_extensions: dict[str, str], max_files: int = 500) -> set[str]:
@@ -45,7 +48,8 @@ def quick_detect_languages(root: Path, file_extensions: dict[str, str], max_file
                 ext = item.suffix.lower()
                 if lang := file_extensions.get(ext):
                     langs.add(lang)
-            elif item.is_dir() and item.name not in UNIVERSAL_EXCLUDES:
+            elif (item.is_dir() and item.name not in UNIVERSAL_EXCLUDES
+                  and (directory.name, item.name) not in NESTED_EXCLUDES):
                 _scan_dir(item, depth + 1)
 
     _scan_dir(root)
