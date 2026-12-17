@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -58,27 +59,34 @@ def proj(tmp_path, monkeypatch):
 
 
 class ScriptedProvider:
-    """脚本化的硅基流动 /embeddings：rejects(texts, call_no) 为真时回 400/20015，否则逐条回首维为文本长度的向量。"""
+    """脚本化的硅基流动 /embeddings。
+
+    status(texts, sent) 返回非 None 状态码时按该码拒绝（400 回硅基流动的 20015 体），否则逐条回首维为
+    文本长度的向量；sent 是含本次在内每条文本被发送过的次数。
+    """
+
+    _BODIES = {400: {"code": 20015, "message": "The parameter is invalid. Please check again.", "data": None},
+               401: {"message": "Invalid token"}}
 
     def __init__(self) -> None:
-        self.calls: list[list[str]] = []
-        self.rejects = lambda texts, call_no: False
+        self.sent: Counter[str] = Counter()
+        self.status = lambda texts, sent: None
 
     def handle(self, request):
         import httpx
 
         texts = json.loads(request.content)["input"]
-        self.calls.append(texts)
-        if self.rejects(texts, len(self.calls)):
-            return httpx.Response(400, json={
-                "code": 20015, "message": "The parameter is invalid. Please check again.", "data": None})
+        self.sent.update(texts)
+        code = self.status(texts, self.sent)
+        if code is not None:
+            return httpx.Response(code, json=self._BODIES[code])
         return httpx.Response(200, json={"data": [
             {"index": i, "embedding": [float(len(t))] + [0.0] * 7} for i, t in enumerate(texts)]})
 
 
 @pytest.fixture()
 def provider(tmp_path, monkeypatch):
-    """小项目 + 真 EmbeddingClient，只把 httpx 传输层换成 ScriptedProvider。"""
+    """小项目 + 真 EmbeddingClient，只把 httpx 传输层换成 ScriptedProvider，退避等待归零。"""
     import httpx
 
     scripted = ScriptedProvider()
@@ -86,6 +94,7 @@ def provider(tmp_path, monkeypatch):
     monkeypatch.setattr(httpx, "AsyncClient",
                         lambda **kw: real_client(transport=httpx.MockTransport(scripted.handle), **kw))
     monkeypatch.setattr("matrixone_graph.embed._PACE_SECONDS", 0)
+    monkeypatch.setattr("matrixone_graph.embed._wait_seconds", lambda retry_after, attempt: 0)
     _write_project(tmp_path, monkeypatch)
     return scripted
 
@@ -177,9 +186,14 @@ def test_full_rebuild_ignores_hashes(proj):
     assert (proj / ".manon" / "graph" / "meta.json").exists()
 
 
-def test_sync_survives_intermittent_400_on_valid_batch(provider):
-    """实测：硅基流动对合法批次间歇回 400/20015，同样输入重发即过；不得让整轮 sync 失败。"""
-    provider.rejects = lambda texts, call_no: call_no == 1
+def _rejects_while(pred, times: int):
+    """含满足 pred 的文本、且该文本前 times 次发送内的请求回 400。"""
+    return lambda texts, sent: 400 if any(pred(t) and sent[t] <= times for t in texts) else None
+
+
+def test_sync_survives_sticky_intermittent_400(provider):
+    """实测：合法输入整批被拒后紧接着单发也被拒，数分钟后才放行；退避重发须熬过窗口，向量逐一对位。"""
+    provider.status = _rejects_while(lambda t: t.startswith("function: add"), times=3)
     summary = _sync()
     assert summary["vectors"] == "embedded"
 
@@ -193,14 +207,39 @@ def test_sync_survives_intermittent_400_on_valid_batch(provider):
     assert [v[0] for v in vecs] == [float(len(descriptions[i])) for i in ids]
 
 
-def test_sync_names_batch_and_entity_rejected_after_item_recheck(provider):
-    provider.rejects = lambda texts, call_no: any(t.startswith("function: add") for t in texts)
+def test_sync_names_every_entity_still_rejected_after_backoff(provider):
+    (Path("src") / "many.py").write_text(
+        "".join(f"def f{i}():\n    return {i}\n\n" for i in range(40)), encoding="utf-8")
+    rejected = {f"function: f{i}" for i in range(30, 40)}
+    provider.status = _rejects_while(lambda t: t.split(" | ")[0] in rejected, times=99)
     result = CliRunner().invoke(kg, ["sync", "-j"])
 
     assert result.exit_code != 0
-    assert "实体向量化失败：第 1 批" in result.output
-    assert "src.util.add（src/util.py）" in result.output
+    assert "实体向量化失败：第 2 批" in result.output
+    assert "仍有 10 条被拒收" in result.output
+    flagged = {line.split("（")[0].strip() for line in result.output.splitlines() if "（src/" in line}
+    assert flagged == {f"src.many.f{i}" for i in range(30, 40)}
     assert '"code":20015' in result.output.replace(" ", "")
+    assert not (Path(".manon") / "graph" / "graph.json").exists()
+
+
+def test_sync_names_chunk_still_rejected_after_backoff(provider):
+    provider.status = _rejects_while(lambda t: "return a + b" in t, times=99)
+    result = CliRunner().invoke(kg, ["sync", "-j"])
+
+    assert result.exit_code != 0
+    assert "分块向量化失败：第 1 批" in result.output
+    assert "（src/util.py）" in result.output
+    assert not (Path(".manon") / "graph" / "graph.json").exists()
+
+
+def test_sync_recheck_raises_non_400_as_is(provider):
+    provider.status = lambda texts, sent: 400 if len(texts) > 1 else 401
+    result = CliRunner().invoke(kg, ["sync", "-j"])
+
+    import httpx
+    assert isinstance(result.exception, httpx.HTTPStatusError)
+    assert result.exception.response.status_code == 401
     assert not (Path(".manon") / "graph" / "graph.json").exists()
 
 

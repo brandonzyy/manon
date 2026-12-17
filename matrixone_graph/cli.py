@@ -118,6 +118,18 @@ def _apply_reexport_map(graph, reexport_map: dict) -> int:
     return redirected
 
 
+async def _embed_or_explain(embedder, kind: str, texts: list[str], labels: list[str]) -> list[list[float]]:
+    """向量化一组输入；被服务端拒收时报出批次与每个被拒条目的标签、长度和服务端响应（截前 500 字符）。"""
+    from matrixone_graph.embed import EmbeddingRejected
+
+    try:
+        return await embedder.embed(texts)
+    except EmbeddingRejected as exc:
+        lines = [f"{kind}向量化失败：{exc}"]
+        lines += [f"  {labels[r.index]}  长度 {len(texts[r.index])}  {r.body[:500]}" for r in exc.rejected]
+        raise click.ClickException("\n".join(lines)) from exc
+
+
 @click.group("kg")
 def kg():
     """Knowledge graph: index, query, status, clear."""
@@ -126,19 +138,6 @@ def kg():
 
 # ── 网络重试：连接类失败与瞬态 HTTP（429/5xx，嵌入服务限流最常见）按 2s/4s 退避重试 ──
 _TRANSIENT_STATUS = frozenset({429, 500, 502, 503, 504})
-
-
-async def _embed_or_explain(embedder, kind: str, texts: list[str], labels: list[str]) -> list[list[float]]:
-    """向量化一组输入；被服务端拒收时报出批次与每个被拒条目的标签、长度和服务端响应。"""
-    from matrixone_graph.embed import EmbeddingRejected
-
-    try:
-        return await embedder.embed(texts)
-    except EmbeddingRejected as exc:
-        lines = [f"{kind}向量化失败：{exc}"]
-        lines += [f"  {labels[r.index]}  长度 {len(texts[r.index])}  HTTP {r.status} {r.body}"
-                  for r in exc.rejected]
-        raise click.ClickException("\n".join(lines)) from exc
 
 
 def _with_retry(coro_factory, attempts: int = 4):
