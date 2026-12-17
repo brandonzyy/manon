@@ -33,7 +33,10 @@ tests/           — 单元与集成用例
 
 embedding：硬编码硅基流动 `BAAI/bge-m3`；key 经 `MANON_EMBEDDING_API_KEY` 注入
 （sync/query 必需）。deep-query 的 LLM 硬编码 verispring `deepseek-flash`，key 经
-`VERISPRING_API_KEY` 注入。所有网络调用带 4 次指数退避重试。
+`VERISPRING_API_KEY` 注入。所有网络调用带 4 次指数退避重试。sync 嵌入遇整批 400 时逐条
+重发，仍被拒的条目按 20s 起、封顶 120s 逐轮退避重发至多 6 轮（硅基流动对合法输入也会间歇
+回 400，且会粘在同一条上数分钟）；轮次耗尽仍被拒收，sync 连同批次、实体/分块 id、文件与
+服务端响应报错退出，不跳过。
 
 查询状态：当 `<项目>/.manon/graph/graph.json` 存在且成功执行 `query` / `deep-query` /
 `graph` / `impact` / `health` 时，会在 `<项目>/.manon/last_query.json` 原子写入
