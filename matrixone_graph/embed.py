@@ -109,7 +109,8 @@ class EmbeddingClient:
                                 [RejectedInput(start + offset, bodies[offset]) for offset in pending])
 
     async def embed_single(self, text: str) -> list[float]:
-        return (await self.embed([text]))[0]
+        vecs = await self._post_batch([text])
+        return vecs[0]
 
     async def _post_batch(self, texts: list[str]) -> list[list[float]]:
         """单批请求：连接类失败与瞬态 HTTP（429/5xx）批内退避重试，已成功的批次不重做。"""

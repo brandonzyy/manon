@@ -43,7 +43,7 @@ skills/          — development skill: manon
   `BAAI/bge-m3`, key via `MANON_EMBEDDING_API_KEY`) and, for `deep-query`,
   an OpenAI-compatible LLM (default verispring `deepseek-flash`, key via
   `VERISPRING_API_KEY`). All network calls retry with exponential backoff.
-  When embedding gets HTTP 400 for a batch, it re-sends the batch item by
+  When `sync` gets HTTP 400 for a batch, it re-sends the batch item by
   item and retries still-rejected items with backoff (20s doubling, capped at
   120s, up to 6 rounds); inputs rejected after that abort the sync with the
   batch, entity/chunk id, file and provider response — nothing is skipped.
